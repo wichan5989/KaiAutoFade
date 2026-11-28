@@ -22,6 +22,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.foundation.border
+import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Calendar
@@ -34,6 +40,11 @@ class MainActivity : ComponentActivity() {
   val prefs = getSharedPreferences("fade_settings", MODE_PRIVATE)
   val audio = getSystemService(AudioManager::class.java)
   setContent {
+   var clockStyle by remember { mutableIntStateOf(prefs.getInt("clock_style",0)) }
+   var fadeSeconds by remember { mutableIntStateOf(prefs.getInt("shortcut_seconds",5)) }
+   var shortcutJob by remember { mutableStateOf<Job?>(null) }
+   var shortcutActive by remember { mutableStateOf(false) }
+   val scope=rememberCoroutineScope()
    var clock by remember { mutableStateOf("00:00:00") }
    var thaiDate by remember { mutableStateOf("") }
    var options by remember { mutableStateOf(false) }
@@ -62,6 +73,26 @@ class MainActivity : ComponentActivity() {
    var countdown by remember { mutableStateOf("--:--:--") }
    fun arm(at:Long,test:Boolean) { if(!test && lockAfter && !admin.isAdminActive(adminComponent)){setup=true;return}; startForegroundService(Intent(this@MainActivity,FadeService::class.java).putExtra("target",at).putExtra("test",test).putExtra("repeat",repeatDaily).putExtra("lock",lockAfter)); armedAt=at; fadeStatus="ARMED" }
    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat().coerceAtLeast(1f)
+   fun shortcut(percent:Int) {
+    if(armedAt>0L || fadeStatus=="FADING") return
+    shortcutJob?.cancel()
+    shortcutJob=scope.launch {
+     shortcutActive=true
+     val from=audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+     val to=(max*percent/100f).roundToInt()
+     val start=android.os.SystemClock.elapsedRealtime()
+     try {
+      while(true) {
+       val p=((android.os.SystemClock.elapsedRealtime()-start)/(fadeSeconds*1000f)).coerceIn(0f,1f)
+       val next=(from+(to-from)*p*p*(3-2*p)).roundToInt()
+       audio.setStreamVolume(AudioManager.STREAM_MUSIC,next,0)
+       volume=next.toFloat()
+       if(p>=1f) break
+       delay(40)
+      }
+     } finally { shortcutActive=false }
+    }
+   }
    LaunchedEffect(Unit) {
     while(true) {
      val now = Calendar.getInstance()
@@ -85,6 +116,15 @@ class MainActivity : ComponentActivity() {
    }
    MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFF36D6BC), background=Color.Black, surface=Color(0xFF121C29))) {
     if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
+        Text("รูปแบบนาฬิกา")
+        listOf("Neon","Digital","Minimal","Flip style").forEachIndexed { i,name ->
+         Row(verticalAlignment=Alignment.CenterVertically) {
+          RadioButton(selected=clockStyle==i,onClick={clockStyle=i;prefs.edit().putInt("clock_style",i).apply()})
+          Text(name)
+         }
+        }
+        Text("ระยะเวลา Fade ปุ่มลัด: "+fadeSeconds+" วินาที")
+        Slider(value=fadeSeconds.toFloat(),onValueChange={fadeSeconds=it.roundToInt();prefs.edit().putInt("shortcut_seconds",fadeSeconds).apply()},valueRange=1f..15f,steps=13)
         Row(verticalAlignment=Alignment.CenterVertically) {
          Checkbox(enabled=armedAt==0L,checked=lockAfter,onCheckedChange={enabled -> lockAfter=enabled; if(enabled && !admin.isAdminActive(adminComponent)) startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))})
          Text("ล็อกหน้าจอหลังหยุดเพลง")
@@ -125,17 +165,35 @@ class MainActivity : ComponentActivity() {
        val space=if(compact) 4.dp else 12.dp
        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(space)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-         Text("KAI AUTO FADE",color=Color(0xFF36D6BC),fontWeight=FontWeight.Bold,fontSize=16.sp)
-         Spacer(Modifier.weight(1f))
+         Column(Modifier.weight(1f)) {
+          Text("KAI SOUNDGOOD",color=Color(0xFFE4F5FF),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact) 22.sp else 32.sp,maxLines=1)
+          Text("A U T O  F A D E",color=Color(0xFF36D6BC),fontWeight=FontWeight.Bold,fontSize=12.sp)
+         }
          TextButton(onClick={standby=!standby}) { Text(if(standby) "หน้าหลัก" else "StandBy") }
          TextButton(onClick={options=true}) { Text("ตั้งค่า") }
         }
         Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
-         Text(clock,fontSize=clockSize.sp,fontWeight=FontWeight.Black,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,color=Color(0xFFE08ACF),maxLines=1,softWrap=false)
+         val tint=when(clockStyle){0->Color(0xFF70E8FF);1->Color(0xFF36D6BC);2->Color.White;else->Color(0xFFE4F5FF)}
+         Box(Modifier.fillMaxWidth().then(if(clockStyle==0) Modifier.border(2.dp,Brush.horizontalGradient(listOf(Color.Cyan,Color(0xFFB946FF))),RoundedCornerShape(24.dp)) else Modifier).padding(4.dp),contentAlignment=Alignment.Center) {
+          if(clockStyle==3) Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically) {
+           clock.split(":").forEachIndexed { i,part ->
+            if(i>0) Text(":",fontSize=(clockSize*.75f).sp,color=tint)
+            Text(part,Modifier.background(Color(0xFF202A38),RoundedCornerShape(8.dp)).padding(horizontal=4.dp),fontSize=(clockSize*.82f).sp,fontWeight=FontWeight.Black,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,color=tint,maxLines=1)
+           }
+          } else Text(clock,fontSize=(clockSize*.82f).sp,fontWeight=if(clockStyle==2) FontWeight.Light else FontWeight.Black,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,color=tint,maxLines=1,softWrap=false)
+         }
          Text(thaiDate,fontSize=if(compact) 14.sp else 20.sp,color=Color.LightGray)
          if(standby) {
           Text(if(armedAt>0L) "หยุดเพลงใน "+countdown else "ยังไม่ได้ตั้งเวลา",fontSize=24.sp,color=Color(0xFFFFBB64))
           Text(if(playing) "PLAYING" else "NO ACTIVE AUDIO",color=if(playing) Color(0xFF36D6BC) else Color.Gray)
+         }
+        }
+        if(!standby) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+         listOf(0,100).forEach { percent ->
+          val accent=if(percent==0) Color(0xFFFF5278) else Color(0xFF36D6BC)
+          OutlinedButton(modifier=Modifier.weight(1f),enabled=armedAt==0L && fadeStatus!="FADING",onClick={shortcut(percent)},colors=ButtonDefaults.outlinedButtonColors(contentColor=accent)) {
+           Text(if(percent==0) "FADE OUT 0%" else "FADE IN 100%",fontSize=if(compact) 16.sp else 24.sp,fontWeight=FontWeight.Black)
+          }
          }
         }
         if(!standby) Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -147,19 +205,19 @@ class MainActivity : ComponentActivity() {
            Text(if(armedAt>0L) countdown else "--:--:--",fontSize=22.sp,color=Color(0xFFFFBB64),fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
           }
           Text(if(fadeStatus=="FADING") "กำลังลดเสียง" else if(armedAt>0L) "ตั้งเวลาแล้ว" else "พร้อมตั้งเวลา",fontSize=13.sp)
-          Button(modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=if(armedAt>0L) Color(0xFF8D3950) else Color(0xFF36D6BC)),onClick={
+          Button(enabled=!shortcutActive,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=if(armedAt>0L) Color(0xFF8D3950) else Color(0xFF36D6BC)),onClick={
            if(armedAt>0L){startService(Intent(this@MainActivity,FadeService::class.java).setAction("CANCEL"));armedAt=0L;fadeStatus="CANCELLED"}
            else arm(Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY,hour);set(Calendar.MINUTE,minute);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);if(timeInMillis<=System.currentTimeMillis())add(Calendar.DAY_OF_YEAR,1) }.timeInMillis,false)
           }) { Text(if(armedAt>0L) "ยกเลิก Timer" else "เริ่มตั้งเวลา") }
          }
          Column(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF14141D),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
-          PlayingStrip(source,playing,fadeStatus=="FADING",pulse)
+          PlayingStrip(source,playing,fadeStatus=="FADING" || shortcutActive,pulse)
           Text("ระดับเสียง  "+(volume/max*100).toInt()+"%",fontSize=14.sp)
-          Slider(enabled=fadeStatus!="FADING",value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
+          Slider(enabled=fadeStatus!="FADING" && !shortcutActive,value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
            Text(if(lockAfter) "AUTO LOCK ON" else "AUTO LOCK OFF",fontSize=12.sp,color=Color(0xFFA58AFF))
            Spacer(Modifier.weight(1f))
-           TextButton(enabled=armedAt==0L,onClick={arm(System.currentTimeMillis()+6000,true)}) { Text("Test Fade") }
+           TextButton(enabled=armedAt==0L && !shortcutActive,onClick={arm(System.currentTimeMillis()+6000,true)}) { Text("Test Fade") }
           }
          }
         }
