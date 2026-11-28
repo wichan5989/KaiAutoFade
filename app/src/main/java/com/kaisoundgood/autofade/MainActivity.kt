@@ -104,16 +104,16 @@ class MainActivity : ComponentActivity() {
  TextButton(onClick={options=false;setup=true}) { Text("ตรวจสอบสิทธิ์") }
  }},confirmButton={TextButton(onClick={options=false}) { Text("เสร็จสิ้น") }})
     Surface(Modifier.fillMaxSize(), color=MaterialTheme.colorScheme.background) {
-     if(setup || !allowed) {
+     if(setup) {
       Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement=Arrangement.Center) {
        Text("PERMISSION SETUP",fontSize=28.sp)
        Text("ตรวจสอบสิทธิ์ก่อนใช้งาน")
-       Button(onClick={startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}) { Text(if(allowed) "Media access ✓" else "อนุญาตอ่านข้อมูลเพลง") }
+       Button(onClick={startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}) { Text(if(allowed) "Media access ✓" else "อ่านข้อมูลเพลง (ไม่บังคับ)") }
        TextButton(onClick={if(android.os.Build.VERSION.SDK_INT>=33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),42)}) { Text(if(notifications) "การแจ้งเตือน ✓" else "อนุญาตการแจ้งเตือน Timer") }
        TextButton(onClick={if(android.os.Build.VERSION.SDK_INT>=31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:"+packageName)))}) { Text(if(exact) "Exact alarm ✓" else "อนุญาตตั้งเวลาที่แม่นยำ") }
        TextButton(onClick={startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}) { Text("ตั้งค่าการทำงานเบื้องหลัง") }
        TextButton(onClick={startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))}) { Text(if(adminReady) "ล็อกหน้าจอ ✓" else "อนุญาตล็อกหน้าจอ") }
-       Button(enabled=allowed && (!lockAfter || adminReady),onClick={prefs.edit().putBoolean("setup_done",true).apply();setup=false}) { Text("เข้าสู่หน้าหลัก") }
+       Button(enabled=(!lockAfter || adminReady),onClick={prefs.edit().putBoolean("setup_done",true).apply();setup=false}) { Text("เข้าสู่หน้าหลัก") }
       }
      } else if(standby) {
       Column(Modifier.fillMaxSize().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
