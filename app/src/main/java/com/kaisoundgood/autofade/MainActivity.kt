@@ -330,7 +330,8 @@ private fun NeonClock(clock:String, modifier:Modifier, glow:Boolean) {
 }
 
 class M32SpectrumProbe(ip:String) : java.io.Closeable {
- private val socket=DatagramSocket().apply { connect(InetAddress.getByName(ip),10023);soTimeout=500 }
+ private val socket=DatagramSocket().apply { connect(InetAddress.getByName(ip),10023);soTimeout=40;receiveBufferSize=32768 }
+ private val packet=DatagramPacket(ByteArray(4096),4096)
  private fun str(s:String):ByteArray {val b=(s+"\u0000").toByteArray(Charsets.UTF_8);return b+ByteArray((4-b.size%4)%4)}
  var sourceLabel:String="UNKNOWN"
   private set
@@ -342,7 +343,7 @@ class M32SpectrumProbe(ip:String) : java.io.Closeable {
   }
  }
  fun read():List<Float>? {
-  val p=DatagramPacket(ByteArray(4096),4096)
+  val p=packet;p.length=p.data.size
   try {socket.receive(p)} catch(e:SocketTimeoutException){return null}
   return try {
    val b=ByteBuffer.wrap(p.data,0,p.length).order(ByteOrder.BIG_ENDIAN)
@@ -532,7 +533,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var activeIp by remember { mutableStateOf(ip) }
  var mode by remember { mutableStateOf(RtaMode.BAR) }
  var geq by remember { mutableStateOf(true) }
- var offset by remember { mutableFloatStateOf(0f) }
+ var offset by remember { mutableFloatStateOf(20f) }
  var rack by remember { mutableIntStateOf(7) }
  var bank by remember { mutableIntStateOf(0) }
  var gains by remember { mutableStateOf<List<Float>?>(null) }
@@ -558,7 +559,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    withContext(Dispatchers.IO) {
     suspend fun publish(values:List<Float>,label:String) { withContext(Dispatchers.Main) {
      status=label
-     if(!freezeNow){levels=values;if(!geqNow && modeNow==RtaMode.SPECTROGRAM) { historyBuffer.addLast(values);while(historyBuffer.size>secondsNow*5)historyBuffer.removeFirst();history=historyBuffer.toList() }}
+     if(!freezeNow){levels=values;if(!geqNow && modeNow==RtaMode.SPECTROGRAM) { historyBuffer.addLast(values);while(historyBuffer.size>secondsNow*20)historyBuffer.removeFirst();history=historyBuffer.toList() }}
     } }
     if(mixer) {
      M32SpectrumProbe(activeIp).use { probe ->
@@ -570,34 +571,37 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
        if(now-last>=1000){probe.subscribe();last=now}
        val bins=probe.read()
        if(bins!=null) {
-        lastData=now
-        if(now-lastDraw<200)continue
-        lastDraw=now
+        lastData=android.os.SystemClock.elapsedRealtime()
+        if(lastData-lastDraw<50)continue
+        lastDraw=lastData
         val values=bandHz.map { hz ->
-         val index=(log10(hz/20.0)/3*99).roundToInt().coerceIn(0,99)
-         bins[index]
+         val center=log10(hz/20.0)/3*99
+         val lo=(center-1.5).toInt().coerceIn(0,99)
+         val hi=ceil(center+1.5).toInt().coerceIn(lo,99)
+         (lo..hi).maxOf { bins[it] }
         }
         publish(values,"M32 "+probe.sourceLabel+" · approximate bands")
-       } else if(now-lastData>1500) withContext(Dispatchers.Main){status="M32 "+probe.sourceLabel+" · waiting for RTA"}
+       } else if(now-lastData>1500 && now-lastDraw>500) {lastDraw=now;withContext(Dispatchers.Main){status="M32 "+probe.sourceLabel+" · waiting for RTA"}}
       }
      }
     } else if(micGranted) {
      val rate=48000
-     val n=8192
+     val n=4096
      val rec=AudioRecord(MediaRecorder.AudioSource.MIC,rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(n*2,AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)))
      try {
       rec.startRecording()
       val pcm=ShortArray(n);val fft=RtaAudioPipeline(n)
       while(isActive) {
-       val count=rec.read(pcm,0,n)
-       if(count!=n){delay(50);continue}
+       var count=0
+       while(count<n && isActive){val got=rec.read(pcm,count,n-count);if(got<=0)break;count+=got}
+       if(count!=n){delay(10);continue}
        val frame=fft.process(AudioFrame(pcm,rate,System.currentTimeMillis(),CaptureKind.ANDROID_MIC))?:continue
        val values=bandHz.map { hz ->
         val lo=ceil(hz/1.122/frame.binHz).toInt().coerceIn(1,frame.binsDbfs.lastIndex)
         val hi=kotlin.math.floor(hz*1.122/frame.binHz).toInt().coerceIn(lo,frame.binsDbfs.lastIndex)
         (lo..hi).maxOf{frame.binsDbfs[it]}.toFloat().coerceIn(-120f,0f)
        }
-       publish(values,"MIC · dBFS");delay(100)
+       publish(values,"MIC · dBFS")
       }
      } finally {runCatching{rec.stop()};rec.release()}
     } else withContext(Dispatchers.Main){status="Microphone permission required"}
@@ -620,7 +624,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A / Stereo" else "B")}
     TextButton(onClick={val r=rack;val b=bank;eqScope.launch { gains=null;confirmed=false; val v=withContext(Dispatchers.IO){runCatching{readGeq(r,b)}.getOrNull()};if(r==rack&&b==bank)gains=v }}){Text("Sync")}
     TextButton(enabled=gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "Unlock GEQ")}
-    TextButton(onClick={offset=if(offset>=30f)-10f else offset+5f}){Text("RTA Gain "+offset.toInt()+" dB")}
+    TextButton(onClick={offset=if(offset>=60f)-10f else offset+5f}){Text("RTA Gain "+offset.toInt()+" dB")}
    }
    val g=gains
    GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,Modifier.fillMaxWidth().weight(1f),confirmed&&g!=null&&mixer){i,v->pending=i to v}
