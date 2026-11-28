@@ -187,20 +187,20 @@ class MainActivity : ComponentActivity() {
       }
      } else {
       BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
-       val clockSize=minOf(maxWidth.value*0.145f,maxHeight.value*(if(rtaPage) .15f else .28f)).coerceAtLeast(24f)
+       val clockSize=minOf(maxWidth.value*0.145f,maxHeight.value*(if(rtaPage) .085f else .28f)).coerceAtLeast(24f)
        val compact=maxHeight.value<420f
-       val space=if(compact) 4.dp else 12.dp
+       val space=if(compact || rtaPage) 4.dp else 12.dp
        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(space)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
          Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {
-          Text("KAI SOUNDGOOD",style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFF829DBB),Color.White)),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact) 24.sp else 38.sp),maxLines=1)
-          Text("━━  A U T O  F A D E  ━━",color=Color(0xFF00E5FF),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact) 12.sp else 18.sp)
+          Text("KAI SOUNDGOOD",style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFF829DBB),Color.White)),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact || rtaPage) 24.sp else 38.sp),maxLines=1)
+          Text("━━  A U T O  F A D E  ━━",color=Color(0xFF00E5FF),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact || rtaPage) 12.sp else 18.sp)
          }
          TextButton(onClick={rtaPage=!rtaPage;standby=false}) { Text(if(rtaPage) "HOME" else "+ RTA") }
          TextButton(onClick={standby=!standby}) { Text(if(standby) "หน้าหลัก" else "StandBy") }
          TextButton(onClick={options=true}) { Text("ตั้งค่า") }
         }
-        Column(Modifier.fillMaxWidth().then(if(rtaPage) Modifier.height((clockSize*1.35f+24f).dp) else Modifier.weight(1f)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+        Column(Modifier.fillMaxWidth().then(if(rtaPage) Modifier.height((clockSize*1.5f+26f).dp) else Modifier.weight(1f)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
          val tint=when(clockStyle){0->Color(0xFF70E8FF);1->Color(0xFF36D6BC);2->Color.White;else->Color(0xFFE4F5FF)}
          Box(Modifier.fillMaxWidth().then(if(clockStyle==0) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF0D1522),Color.Black)),RoundedCornerShape(24.dp)).border(1.dp,Color(0xFF26384B),RoundedCornerShape(24.dp)) else Modifier).padding(4.dp),contentAlignment=Alignment.Center) {
           if(clockStyle==0) BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
@@ -226,11 +226,11 @@ class MainActivity : ComponentActivity() {
           val accent=if(percent==0) Color(0xFFFF5278) else Color(0xFF36D6BC)
           val enabled=armedAt==0L && fadeStatus!="FADING"
           val shape=RoundedCornerShape(18.dp)
-          Row(Modifier.weight(1f).clip(shape).background(Brush.verticalGradient(listOf(accent.copy(alpha=.40f),Color(0xFF080B13),accent.copy(alpha=.20f)))).border(2.dp,accent.copy(alpha=if(enabled) 1f else .3f),shape).clickable(enabled=enabled){shortcut(percent)}.padding(horizontal=12.dp,vertical=if(compact) 5.dp else 10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
+          Row(Modifier.weight(1f).clip(shape).background(Brush.verticalGradient(listOf(accent.copy(alpha=.40f),Color(0xFF080B13),accent.copy(alpha=.20f)))).border(2.dp,accent.copy(alpha=if(enabled) 1f else .3f),shape).clickable(enabled=enabled){shortcut(percent)}.padding(horizontal=12.dp,vertical=if(compact || rtaPage) 3.dp else 10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
            Text(if(percent==0) "≪" else "≫",color=accent,fontSize=30.sp,fontWeight=FontWeight.Black)
            Spacer(Modifier.width(12.dp))
            Column(horizontalAlignment=Alignment.CenterHorizontally) {
-            Text(if(percent==0) "FADE OUT 0%" else "FADE IN 100%",color=Color.White,fontSize=if(compact) 18.sp else 26.sp,fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic)
+            Text(if(percent==0) "FADE OUT 0%" else "FADE IN 100%",color=Color.White,fontSize=if(compact || rtaPage) 18.sp else 26.sp,fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic)
             Text(if(percent==0) "ค่อย ๆ ลดเสียง" else "ค่อย ๆ เพิ่มเสียง",color=accent,fontSize=11.sp)
            }
           }
@@ -455,12 +455,12 @@ private fun heat(db:Float, floor:Float):Color {
    RtaMode.BAR -> for(i in 0 until min(count,displayLevels.size)) {
     if(led) drawLedColumn(i,displayLevels[i]) else {
      val yy=y(displayLevels[i]); val barHeight=(height-yy).coerceAtLeast(0f)
-     val steps=12
+     val steps=1
      for(j in 0 until steps) {
       val top=yy+barHeight*j/steps
       val bottom=yy+barHeight*(j+1)/steps
       val db=floorDb+(1f-top/height)*(-floorDb)
-      drawRect(heat(db,floorDb),Offset(i*dx+dx*.12f,top),
+      drawRect(Brush.verticalGradient(listOf(heat(displayLevels[i],floorDb),cyan),startY=yy,endY=height.coerceAtLeast(yy+1f)),Offset(i*dx+dx*.12f,top),
        androidx.compose.ui.geometry.Size(dx*.76f,bottom-top+1f))
      }
     }
@@ -500,8 +500,8 @@ private fun heat(db:Float, floor:Float):Color {
     }
    }
    RtaMode.SPECTROGRAM -> {
-    val rows=history.size.coerceAtLeast(1)
-    history.forEachIndexed { row, frame ->
+    val rows=((history.size+max(1,history.size/100)-1)/max(1,history.size/100)).coerceAtLeast(1)
+    history.filterIndexed { index,_ -> index % max(1,history.size/100)==0 }.let { visible -> visible.forEachIndexed { row, frame ->
      frame.take(count).forEachIndexed { i,db ->
       val gap=if(led) 1.5f else 0f
       drawRect(heat(db,floorDb),Offset(i*dx+gap,row*height/rows+gap),
@@ -509,7 +509,7 @@ private fun heat(db:Float, floor:Float):Color {
         (height/rows-gap*2+1).coerceAtLeast(1f)))
      }
     }
-   }
+   } }
   }
   if(peakHoldSetting!="Off" && mode!=RtaMode.SPECTROGRAM) {
    for(i in 0 until min(count,peakLevels.size)) {
@@ -541,6 +541,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  val eqScope=rememberCoroutineScope()
  LaunchedEffect(rack,bank,mixer){gains=null;confirmed=false;pending=null}
  val modeNow by rememberUpdatedState(mode)
+ val geqNow by rememberUpdatedState(geq)
+ val historyBuffer=remember { ArrayDeque<List<Float>>() }
  var style by remember { mutableStateOf(RtaStyle.SMOOTH) }
  var floor by remember { mutableFloatStateOf(-80f) }
  var frozen by remember { mutableStateOf(false) }
@@ -551,28 +553,32 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  val freezeNow by rememberUpdatedState(frozen)
  val secondsNow by rememberUpdatedState(seconds)
  LaunchedEffect(mixer,activeIp,micGranted) {
-  levels=List(31){-120f};history=emptyList();status="Connecting"
+  levels=List(31){-120f};history=emptyList();historyBuffer.clear();status="Connecting"
   try {
    withContext(Dispatchers.IO) {
     suspend fun publish(values:List<Float>,label:String) { withContext(Dispatchers.Main) {
      status=label
-     if(!freezeNow){levels=values;if(modeNow==RtaMode.SPECTROGRAM) history=(history+listOf(values)).takeLast(secondsNow*5)}
+     if(!freezeNow){levels=values;if(!geqNow && modeNow==RtaMode.SPECTROGRAM) { historyBuffer.addLast(values);while(historyBuffer.size>secondsNow*5)historyBuffer.removeFirst();history=historyBuffer.toList() }}
     } }
     if(mixer) {
      M32SpectrumProbe(activeIp).use { probe ->
       var last=0L
+      var lastDraw=0L
+      var lastData=0L
       while(isActive) {
        val now=android.os.SystemClock.elapsedRealtime()
        if(now-last>=1000){probe.subscribe();last=now}
        val bins=probe.read()
        if(bins!=null) {
+        lastData=now
+        if(now-lastDraw<200)continue
+        lastDraw=now
         val values=bandHz.map { hz ->
          val index=(log10(hz/20.0)/3*99).roundToInt().coerceIn(0,99)
          bins[index]
         }
         publish(values,"M32 "+probe.sourceLabel+" · approximate bands")
-        delay(200)
-       } else withContext(Dispatchers.Main){status="M32 "+probe.sourceLabel+" · waiting for RTA"}
+       } else if(now-lastData>1500) withContext(Dispatchers.Main){status="M32 "+probe.sourceLabel+" · waiting for RTA"}
       }
      }
     } else if(micGranted) {
@@ -606,7 +612,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    RtaMode.entries.forEach { m -> TextButton(onClick={mode=m;geq=false}){Text(if(mode==m)"● "+m.name else m.name,fontSize=10.sp)} }
    Spacer(Modifier.weight(1f))
    TextButton(onClick={frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze")}
-   TextButton(onClick={history=emptyList()}){Text("Clear")}
+   TextButton(onClick={historyBuffer.clear();history=emptyList()}){Text("Clear")}
   }
   if(geq) {
    Row(verticalAlignment=Alignment.CenterVertically) {
