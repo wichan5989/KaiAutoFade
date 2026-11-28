@@ -651,9 +651,14 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   Row(verticalAlignment=Alignment.CenterVertically) {
    TextButton(onClick={settingsOpen=true}){Text("⚙ Settings")}
    Text(if(geq)"Rack "+rack+" "+if(bank==0)"A" else "B" else mode.name,fontSize=12.sp)
-   Spacer(Modifier.weight(1f))
-   Text(eqStatus,fontSize=10.sp,maxLines=1)
-   Text(status,fontSize=10.sp,maxLines=1)
+   Spacer(Modifier.width(8.dp))
+   Text("Offset "+offset.toInt()+" dB",fontSize=11.sp,maxLines=1)
+   Slider(value=offset,onValueChange={offset=it},valueRange=-10f..60f,modifier=Modifier.weight(1f).widthIn(max=180.dp))
+   TextButton(onClick={peakMenu=true}){Text("Peak: "+peakLabels[peakTimes.indexOf(peakHold)],fontSize=11.sp)}
+   TextButton(onClick={syncRequest++}){Text("Sync",fontSize=11.sp)}
+   TextButton(enabled=gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "LOCK",color=if(confirmed)Color(0xFF36D6BC) else Color(0xFFFFBB64),fontSize=11.sp)}
+   Text(eqStatus,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
+   Text(status,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
    TextButton(onClick={frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze")}
   }
   if(settingsOpen) AlertDialog(onDismissRequest={settingsOpen=false},title={Text("RTA Settings")},text={
@@ -663,21 +668,15 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
      TextButton(onClick={mixer=false;if(!micGranted)permission.launch(android.Manifest.permission.RECORD_AUDIO)}){Text(if(!mixer)"● MIC" else "MIC")}
      TextButton(onClick={mixer=true}){Text(if(mixer)"● M32 Follow" else "M32 Follow")}
     }
-    Text("RTA Offset: "+offset.toInt()+" dB")
-    Slider(value=offset,onValueChange={offset=it},valueRange=-10f..60f)
     Text("Averaging")
     Row { listOf(0,100,200,500).forEach { ms->TextButton(onClick={averaging=ms}){Text((if(averaging==ms)"● " else "")+if(ms==0)"None" else ms.toString()+" ms",fontSize=11.sp)} } }
     Row { listOf(1000,1500,2000).forEach { ms->TextButton(onClick={averaging=ms}){Text((if(averaging==ms)"● " else "")+(ms/1000f)+" sec")} } }
-    TextButton(onClick={peakMenu=true}){Text("Peak Hold: "+peakLabels[peakTimes.indexOf(peakHold)])}
     TextButton(onClick={peakReset++}){Text("Reset Peaks")}
     Text("Style")
     Row { RtaMode.entries.forEach { m->TextButton(onClick={mode=m;geq=true}){Text((if(mode==m)"● " else "")+m.name,fontSize=10.sp)} } }
     Text(eqStatus)
     Text("GEQ")
     Row { TextButton(onClick={geq=true}){Text("31 Band GEQ")};TextButton(onClick={rack=if(rack==8)1 else rack+1}){Text("Rack "+rack)};TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A" else "B")} }
-    Row { TextButton(onClick={syncRequest++}){Text("Sync")}
-     TextButton(enabled=gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "Unlock GEQ")}
-    }
     Text("Range "+floor.toInt()+" dB")
     Slider(value=floor,onValueChange={floor=it},valueRange=-120f..-30f)
     Row { TextButton(onClick={seconds=when(seconds){10->30;30->60;else->10}}){Text("History "+seconds+"s")};TextButton(onClick={style=if(style==RtaStyle.SMOOTH)RtaStyle.PIXEL_LED else RtaStyle.SMOOTH}){Text(style.name)};TextButton(onClick={historyBuffer.clear();history=emptyList()}){Text("Clear")} }
