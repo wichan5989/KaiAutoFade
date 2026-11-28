@@ -3,7 +3,6 @@ import android.app.*
 import android.content.*
 import android.os.*
 import android.media.AudioManager
-import android.media.session.*
 import android.app.admin.DevicePolicyManager
 import java.util.Calendar
 
@@ -56,18 +55,14 @@ class FadeService : Service() {
    val p=((SystemClock.elapsedRealtime()-begin)/6000.0).coerceIn(0.0,1.0)
    runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,(original!!*(1-p*p*(3-2*p))).toInt(),0) }
    if(p<1){handler.postDelayed(this,50);return}
-   val media=getSystemService(MediaSessionManager::class.java)
-   val controllers=runCatching { media.getActiveSessions(ComponentName(this@FadeService,MediaAccess::class.java)).filter { it.playbackState?.state==PlaybackState.STATE_PLAYING } }.getOrNull()
-   controllers?.forEach { runCatching { it.transportControls.pause() } }
-   if(controllers==null) runCatching { audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)); audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)) }
+   runCatching { audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)); audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)) }
    original=null
-   handler.postDelayed({ finishFade(controllers) },1000)
+   handler.postDelayed({ finishFade() },1000)
   }
  }
- private fun finishFade(controllers:List<MediaController>?){
+ private fun finishFade(){
    if(target<=0)return
-   val paused=controllers!=null && controllers.all { it.playbackState?.state in listOf(PlaybackState.STATE_PAUSED,PlaybackState.STATE_STOPPED,PlaybackState.STATE_NONE) }
-   var result=if(paused) "MEDIA STOPPED" else "PAUSE UNCONFIRMED"
+   var result=if(audio.isMusicActive) "AUDIO ACTIVE / PAUSE UNCONFIRMED" else "NO ACTIVE AUDIO / PAUSE UNCONFIRMED"
    if(lock&&!test) { val admin=getSystemService(DevicePolicyManager::class.java); result=if(admin.isAdminActive(ComponentName(this@FadeService,FadeAdmin::class.java)) && runCatching { admin.lockNow() }.isSuccess) result+" / LOCK REQUESTED" else result+" / LOCK FAILED" }
    prefs.edit().putString("last_result",result).putLong("last_run",System.currentTimeMillis()).apply()
    if(repeat&&!test){
