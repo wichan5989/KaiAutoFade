@@ -197,14 +197,16 @@ class MainActivity : ComponentActivity() {
        val compact=maxHeight.value<420f
        val space=if(compact || rtaPage) 4.dp else 12.dp
        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(space)) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-         Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {
-          Text("KAI SOUNDGOOD",style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFF829DBB),Color.White)),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact || rtaPage) 24.sp else 38.sp),maxLines=1)
+        Box(Modifier.fillMaxWidth().height(if(compact || rtaPage) 54.dp else 76.dp)) {
+         Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
+          Text("KAI SOUNDGOOD",style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFF829DBB),Color.White)),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,letterSpacing=1.5.sp,fontSize=if(compact || rtaPage) 26.sp else 38.sp),maxLines=1)
           Text("━━  A U T O  F A D E  ━━",color=Color(0xFF00E5FF),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact || rtaPage) 12.sp else 18.sp)
          }
-         TextButton(onClick={rtaPage=!rtaPage;standby=false}) { Text(if(rtaPage) "HOME" else "+ RTA") }
-         TextButton(onClick={standby=!standby}) { Text(if(standby) "หน้าหลัก" else "StandBy") }
-         TextButton(onClick={options=true}) { Text("ตั้งค่า") }
+         Row(Modifier.align(Alignment.CenterEnd),verticalAlignment=Alignment.CenterVertically) {
+          TextButton(onClick={rtaPage=!rtaPage;standby=false}) { Text(if(rtaPage) "HOME" else "+ RTA") }
+          TextButton(onClick={standby=!standby}) { Text(if(standby) "หน้าหลัก" else "StandBy") }
+          TextButton(onClick={options=true}) { Text("ตั้งค่า") }
+         }
         }
         Column(Modifier.fillMaxWidth().then(if(rtaPage) Modifier.height((clockSize*1.5f+26f).dp) else Modifier.weight(1f)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
          val tint=when(clockStyle){0->Color(0xFF70E8FF);1->Color(0xFF36D6BC);2->Color.White;else->Color(0xFFE4F5FF)}
@@ -248,7 +250,12 @@ class MainActivity : ComponentActivity() {
           TextButton(enabled=!shortcutActive,onClick={if(armedAt>0L){startService(Intent(this@MainActivity,FadeService::class.java).setAction("CANCEL"));armedAt=0L;fadeStatus="CANCELLED"}else arm(Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,hour);set(Calendar.MINUTE,minute);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);if(timeInMillis<=System.currentTimeMillis())add(Calendar.DAY_OF_YEAR,1)}.timeInMillis,false)}){Text(if(armedAt>0L)"ยกเลิก Timer" else "เริ่ม Timer")}
           Text(if(armedAt>0L)countdown else "--:--:--",color=Color(0xFFFFBB64),fontSize=14.sp)
           Spacer(Modifier.width(8.dp))
-          TextButton(enabled=armedAt==0L && fadeStatus!="FADING",onClick={mediaToggle()}){Text(if(playing)"PAUSE" else "PLAY",color=if(playing)Color(0xFFFFBB64) else Color(0xFF36D6BC),fontSize=11.sp)}
+          Row(Modifier.background(if(playing) Color(0xFF123D32) else Color(0xFF252A33),RoundedCornerShape(8.dp)).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
+           Box(Modifier.size(9.dp).background(if(playing && pulse) Color(0xFF36D6BC) else Color.DarkGray,RoundedCornerShape(50)))
+           Spacer(Modifier.width(5.dp))
+           Text(if(playing)"PLAYING" else "NO AUDIO",color=if(playing)Color(0xFF36D6BC) else Color.LightGray,fontSize=11.sp,fontWeight=FontWeight.Bold)
+           TextButton(enabled=armedAt==0L && fadeStatus!="FADING",onClick={mediaToggle()}){Text(if(playing)"Ⅱ PAUSE" else "▶ PLAY",color=if(playing)Color(0xFFFFBB64) else Color(0xFF36D6BC),fontWeight=FontWeight.Bold)}
+          }
           Slider(value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max,enabled=!shortcutActive&&fadeStatus!="FADING",modifier=Modifier.weight(1f))
           Text((volume/max*100).toInt().toString()+"%",fontSize=12.sp)
           TextButton(enabled=armedAt==0L,onClick={lockAfter=!lockAfter;if(lockAfter&&!adminReady)setup=true}){Text(if(lockAfter)"LOCK ON" else "LOCK OFF",fontSize=10.sp)}
