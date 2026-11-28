@@ -556,7 +556,19 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var pending by remember { mutableStateOf<Pair<Int,Float>?>(null) }
  var confirmed by remember { mutableStateOf(false) }
  val eqScope=rememberCoroutineScope()
- LaunchedEffect(rack,bank,mixer){gains=null;confirmed=false;pending=null}
+ var syncRequest by remember { mutableIntStateOf(0) }
+ LaunchedEffect(rack,bank,mixer,syncRequest){
+  gains=null;confirmed=false;pending=null
+  if(!mixer){eqStatus="GEQ: select M32";return@LaunchedEffect}
+  eqStatus="GEQ: syncing..."
+  val r=rack;val b=bank
+  repeat(3){ attempt ->
+   val result=withContext(Dispatchers.IO){runCatching{readGeq(r,b)}}
+   if(result.isSuccess){gains=result.getOrNull();eqStatus="GEQ synced";return@LaunchedEffect}
+   eqStatus="Sync: "+(result.exceptionOrNull()?.message?:"No response")
+   if(attempt<2)delay(500)
+  }
+ }
  val modeNow by rememberUpdatedState(mode)
  val geqNow by rememberUpdatedState(geq)
  val historyBuffer=remember { ArrayDeque<List<Float>>() }
@@ -650,7 +662,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     Text(eqStatus)
     Text("GEQ")
     Row { TextButton(onClick={geq=true}){Text("31 Band GEQ")};TextButton(onClick={rack=if(rack==8)1 else rack+1}){Text("Rack "+rack)};TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A" else "B")} }
-    Row { TextButton(onClick={val r=rack;val b=bank;eqScope.launch { gains=null;confirmed=false; val v=withContext(Dispatchers.IO){runCatching{readGeq(r,b)}};if(r==rack&&b==bank){gains=v.getOrNull();eqStatus=if(v.isSuccess)"GEQ synced" else "Sync: "+v.exceptionOrNull()?.message} }}){Text("Sync")}
+    Row { TextButton(onClick={syncRequest++}){Text("Sync")}
      TextButton(enabled=gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "Unlock GEQ")}
     }
     Text("Range "+floor.toInt()+" dB")
