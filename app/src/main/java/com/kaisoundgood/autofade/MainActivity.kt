@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
        Text("Allow notification access to read active music sessions.")
        Button(onClick={startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}) { Text("Grant media access") }
        TextButton(onClick={if(android.os.Build.VERSION.SDK_INT>=33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),42)}) { Text("อนุญาตการแจ้งเตือน Timer") }
+       TextButton(onClick={if(android.os.Build.VERSION.SDK_INT>=31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:"+packageName)))}) { Text("อนุญาตตั้งเวลาที่แม่นยำ") }
        TextButton(onClick={startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}) { Text("ตั้งค่าการทำงานเบื้องหลัง") }
        TextButton(onClick={startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))}) { Text("อนุญาตล็อกหน้าจอ") }
       }
@@ -134,6 +135,7 @@ class MainActivity : ComponentActivity() {
         }
         Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked=repeatDaily,onCheckedChange={repeatDaily=it}); Text("ตั้งซ้ำทุกวัน") }
         Text("ปิดเครื่อง: ต้องมีสิทธิ์ระบบเพิ่มเติม",fontSize=12.sp)
+        TextButton(onClick={if(android.os.Build.VERSION.SDK_INT>=31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:"+packageName)))}) { Text("สิทธิ์ตั้งเวลาแม่นยำ") }
         Text("6s FADE • Background service",fontSize=12.sp)
        }
       }
