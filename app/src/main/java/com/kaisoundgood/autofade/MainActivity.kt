@@ -16,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -40,6 +42,8 @@ class MainActivity : ComponentActivity() {
    var allowed by remember { mutableStateOf(false) }
    var hour by remember { mutableIntStateOf(4) }
    var minute by remember { mutableIntStateOf(0) }
+   var armedAt by remember { mutableLongStateOf(0L) }
+   var fadeStatus by remember { mutableStateOf("IDLE") }
    var countdown by remember { mutableStateOf("--:--:--") }
    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat().coerceAtLeast(1f)
    LaunchedEffect(Unit) {
@@ -54,12 +58,24 @@ class MainActivity : ComponentActivity() {
      song = media?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "No media metadata"
      source = when(media?.packageName) { "com.google.android.youtube" -> "YouTube"; "com.google.android.apps.youtube.music" -> "YouTube Music"; null -> "—"; else -> media.packageName }
      val target = (now.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0); if(timeInMillis <= now.timeInMillis) add(Calendar.DAY_OF_YEAR,1) }
-     val sec = (target.timeInMillis-now.timeInMillis)/1000
+     val sec = ((if(armedAt > 0L) armedAt else target.timeInMillis)-now.timeInMillis).coerceAtLeast(0L)/1000
+     if(armedAt > 0L && armedAt-now.timeInMillis <= 6000L) {
+      val start = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+      val begin = android.os.SystemClock.elapsedRealtime()
+      fadeStatus = "FADING"
+      while(armedAt > 0L) {
+       val p = ((android.os.SystemClock.elapsedRealtime()-begin)/6000.0).coerceIn(0.0,1.0)
+       val level = (start*(1-p*p*(3-2*p))).toInt()
+       audio.setStreamVolume(AudioManager.STREAM_MUSIC,level,0); volume=level.toFloat()
+       if(p>=1.0) { runCatching { media?.transportControls?.pause() }; armedAt=0L; fadeStatus="STOP REQUESTED"; break }
+       delay(50)
+      }
+     }
      countdown = String.format(Locale.US,"%02d:%02d:%02d",sec/3600,sec/60%60,sec%60)
      delay(500)
     }
    }
-   MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFF36D6BC), background=Color(0xFF090E16), surface=Color(0xFF121C29))) {
+   MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFF36D6BC), background=Color.Black, surface=Color(0xFF121C29))) {
     Surface(Modifier.fillMaxSize(), color=MaterialTheme.colorScheme.background) {
      if(!allowed) {
       Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement=Arrangement.Center) {
@@ -71,11 +87,16 @@ class MainActivity : ComponentActivity() {
       Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement=Arrangement.spacedBy(16.dp)) {
        Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Text("KAI AUTO FADE",color=MaterialTheme.colorScheme.primary,fontSize=20.sp)
-        Text(clock,fontSize=56.sp)
+        Row(verticalAlignment=Alignment.CenterVertically) {
+         Text(clock.take(2),fontSize=96.sp,fontWeight=FontWeight.Black,color=Color(0xFFDF65B6),letterSpacing=(-6).sp)
+         Text(":",fontSize=80.sp,fontWeight=FontWeight.Black,color=Color(0xFF999999))
+         Text(clock.drop(3).take(2),fontSize=96.sp,fontWeight=FontWeight.Black,color=Color(0xFFA58AFF),letterSpacing=(-6).sp)
+        }
         Text("LOCAL TIME")
         OutlinedButton(onClick={TimePickerDialog(this@MainActivity,{_,h,m -> hour=h;minute=m},hour,minute,true).show()}) { Text(String.format(Locale.US,"STOP AT  %02d:%02d",hour,minute)) }
         Text(countdown,fontSize=32.sp,color=Color(0xFFFFBB64))
-        Text("COUNTDOWN PREVIEW • TIMER NOT ARMED")
+        Text(if(armedAt>0L) "TIMER ARMED" else fadeStatus)
+        Button(onClick={ if(armedAt>0L) { armedAt=0L; fadeStatus="CANCELLED" } else { armedAt=Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0); if(timeInMillis<=System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR,1) }.timeInMillis; fadeStatus="ARMED" } }) { Text(if(armedAt>0L) "CANCEL TIMER" else "ARM TIMER") }
        }
        Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Text("NOW PLAYING",color=MaterialTheme.colorScheme.primary)
@@ -85,7 +106,7 @@ class MainActivity : ComponentActivity() {
         Text("DEVICE MEDIA VOLUME  ${(volume/max*100).toInt()}%")
         Slider(value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
         Text("Per-app volume unavailable for local media")
-        Text("Fade and shutdown engine pending")
+        Text("6s FADE • Pause media • Foreground only")
        }
       }
      }
