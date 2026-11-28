@@ -20,13 +20,15 @@ class FadeService : Service() {
  private var lock=false
  override fun onBind(intent:Intent?)=null
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+  if(intent?.action=="WAKE" && original!=null)return START_STICKY
   if(intent?.action=="CANCEL"){cancel();return START_NOT_STICKY}
   if(intent==null && prefs.getLong("active_target",0L)<=System.currentTimeMillis()){target=0;save("TIMER INTERRUPTED");stopSelf();return START_NOT_STICKY}
   handler.removeCallbacksAndMessages(null)
-  target=intent?.getLongExtra("target",0) ?: prefs.getLong("active_target",0L)
-  test=intent?.getBooleanExtra("test",false) ?: prefs.getBoolean("active_test",false)
-  repeat=intent?.getBooleanExtra("repeat",false) ?: prefs.getBoolean("active_repeat",false)
-  lock=intent?.getBooleanExtra("lock",false) ?: prefs.getBoolean("active_lock",false)
+  val request=intent?.takeUnless { it.action=="WAKE" }
+  target=request?.getLongExtra("target",0) ?: prefs.getLong("active_target",0L)
+  test=request?.getBooleanExtra("test",false) ?: prefs.getBoolean("active_test",false)
+  repeat=request?.getBooleanExtra("repeat",false) ?: prefs.getBoolean("active_repeat",false)
+  lock=request?.getBooleanExtra("lock",false) ?: prefs.getBoolean("active_lock",false)
   if(intent==null && prefs.getString("active_status","")=="FADING"){target=0;save("FADE INTERRUPTED");stopSelf();return START_NOT_STICKY}
   wake?.let { if(it.isHeld) it.release() }
   prefs.edit().putBoolean("active_test",test).putBoolean("active_repeat",repeat).putBoolean("active_lock",lock).apply()
@@ -35,10 +37,14 @@ class FadeService : Service() {
   val open=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
   val stop=PendingIntent.getService(this,2,Intent(this,FadeService::class.java).setAction("CANCEL"),PendingIntent.FLAG_IMMUTABLE)
   startForeground(41,Notification.Builder(this,"timer").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("Kai Auto Fade").setContentText("Timer armed • "+java.text.SimpleDateFormat("HH:mm",java.util.Locale.US).format(java.util.Date(target))).setWhen(target).setUsesChronometer(true).setChronometerCountDown(true).setContentIntent(open).addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,android.R.drawable.ic_menu_close_clear_cancel),"Cancel",stop).build()).setOngoing(true).build())
-  wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"KaiAutoFade:timer").apply { acquire(26*60*60*1000L) }
   save("ARMED")
-  handler.post(tick)
+  waitForTarget()
   return START_STICKY
+ }
+ private fun waitForTarget(){
+  if(target-System.currentTimeMillis()>7000 && TimerAlarm.schedule(this,target)){stopSelf();return}
+  wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"KaiAutoFade:timer").apply { acquire(if(target-System.currentTimeMillis()>7000)26*60*60*1000L else 30000L) }
+  handler.post(tick)
  }
  private fun save(status:String){prefs.edit().putLong("active_target",target).putString("active_status",status).apply()}
  private val tick=object:Runnable{
@@ -55,11 +61,11 @@ class FadeService : Service() {
    if(lock&&!test) runCatching { getSystemService(DevicePolicyManager::class.java).lockNow() }
    if(repeat&&!test){
     target=Calendar.getInstance().apply { timeInMillis=target;add(Calendar.DAY_OF_YEAR,1) }.timeInMillis
-    wake?.let { if(it.isHeld)it.release();it.acquire(26*60*60*1000L) }
-    save("ARMED");handler.postDelayed(this,250)
+    wake?.let { if(it.isHeld)it.release() }
+    save("ARMED");waitForTarget()
    }else{target=0;save("STOP REQUESTED");stopSelf()}
   }
  }
- private fun cancel(){handler.removeCallbacksAndMessages(null);original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };original=null;target=0;save("CANCELLED");stopSelf()}
+ private fun cancel(){TimerAlarm.cancel(this);handler.removeCallbacksAndMessages(null);original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };original=null;target=0;save("CANCELLED");stopSelf()}
  override fun onDestroy(){handler.removeCallbacksAndMessages(null); original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };wake?.let{if(it.isHeld)it.release()};super.onDestroy()}
 }
