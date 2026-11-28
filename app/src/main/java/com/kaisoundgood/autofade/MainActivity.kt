@@ -236,7 +236,19 @@ class MainActivity : ComponentActivity() {
           }
          }
         }
-        if(!standby && rtaPage) { Text("Timer "+String.format(Locale.US,"%02d:%02d",hour,minute)+"  •  "+countdown+"  •  Volume "+(volume/max*100).toInt()+"%",fontSize=12.sp); RtaMonitor(Modifier.fillMaxWidth().weight(1f)) }
+        if(!standby && rtaPage) {
+         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+          TextButton(enabled=armedAt==0L,onClick={TimePickerDialog(this@MainActivity,{_,h,m->hour=h;minute=m},hour,minute,true).show()}){Text(String.format(Locale.US,"%02d:%02d",hour,minute))}
+          TextButton(enabled=!shortcutActive,onClick={if(armedAt>0L){startService(Intent(this@MainActivity,FadeService::class.java).setAction("CANCEL"));armedAt=0L;fadeStatus="CANCELLED"}else arm(Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,hour);set(Calendar.MINUTE,minute);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);if(timeInMillis<=System.currentTimeMillis())add(Calendar.DAY_OF_YEAR,1)}.timeInMillis,false)}){Text(if(armedAt>0L)"ยกเลิก Timer" else "เริ่ม Timer")}
+          Text(if(armedAt>0L)countdown else "--:--:--",color=Color(0xFFFFBB64),fontSize=14.sp)
+          Spacer(Modifier.width(8.dp))
+          Text(if(playing)"PLAYING" else "IDLE",color=if(playing)Color(0xFF36D6BC) else Color.Gray,fontSize=11.sp)
+          Slider(value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max,enabled=!shortcutActive&&fadeStatus!="FADING",modifier=Modifier.weight(1f))
+          Text((volume/max*100).toInt().toString()+"%",fontSize=12.sp)
+          TextButton(enabled=armedAt==0L,onClick={lockAfter=!lockAfter;if(lockAfter&&!adminReady)setup=true}){Text(if(lockAfter)"LOCK ON" else "LOCK OFF",fontSize=10.sp)}
+         }
+         RtaMonitor(Modifier.fillMaxWidth().weight(1f))
+        }
         if(!standby && !rtaPage) Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
          Column(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF19283D),Color(0xFF080C16),Color(0xFF102035))),RoundedCornerShape(20.dp)).border(1.dp,Color(0xFF356A9B),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
           Text("ตั้งเวลาหยุดเพลง",color=Color.LightGray,fontSize=14.sp)
@@ -533,6 +545,9 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var activeIp by remember { mutableStateOf(ip) }
  var mode by remember { mutableStateOf(RtaMode.BAR) }
  var geq by remember { mutableStateOf(true) }
+ var settingsOpen by remember { mutableStateOf(false) }
+ var averaging by remember { mutableIntStateOf(0) }
+ val averagingNow by rememberUpdatedState(averaging)
  var offset by remember { mutableFloatStateOf(20f) }
  var rack by remember { mutableIntStateOf(7) }
  var bank by remember { mutableIntStateOf(0) }
@@ -559,7 +574,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    withContext(Dispatchers.IO) {
     suspend fun publish(values:List<Float>,label:String) { withContext(Dispatchers.Main) {
      status=label
-     if(!freezeNow){levels=values;if(!geqNow && modeNow==RtaMode.SPECTROGRAM) { historyBuffer.addLast(values);while(historyBuffer.size>secondsNow*20)historyBuffer.removeFirst();history=historyBuffer.toList() }}
+     if(!freezeNow){val alpha=if(averagingNow==0)1f else (1.0-kotlin.math.exp(-50.0/averagingNow)).toFloat();levels=values.mapIndexed{i,v->levels[i]+alpha*(v-levels[i])};if(!geqNow && modeNow==RtaMode.SPECTROGRAM) { historyBuffer.addLast(values);while(historyBuffer.size>secondsNow*20)historyBuffer.removeFirst();history=historyBuffer.toList() }}
     } }
     if(mixer) {
      M32SpectrumProbe(activeIp).use { probe ->
@@ -610,33 +625,43 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  }
  Column(modifier.background(Color(0xFF101923),RoundedCornerShape(12.dp)).padding(6.dp)) {
   Row(verticalAlignment=Alignment.CenterVertically) {
-   TextButton(onClick={mixer=false;if(!micGranted)permission.launch(android.Manifest.permission.RECORD_AUDIO)}){Text(if(!mixer)"● MIC" else "MIC")}
-   TextButton(onClick={mixer=true}){Text(if(mixer)"● M32" else "M32")}
-   TextButton(onClick={geq=true}){Text("GEQ")}
-   RtaMode.entries.forEach { m -> TextButton(onClick={mode=m;geq=false}){Text(if(mode==m)"● "+m.name else m.name,fontSize=10.sp)} }
+   TextButton(onClick={settingsOpen=true}){Text("⚙ Settings")}
+   Text(if(geq)"Rack "+rack+" "+if(bank==0)"A" else "B" else mode.name,fontSize=12.sp)
    Spacer(Modifier.weight(1f))
+   Text(status,fontSize=10.sp,maxLines=1)
    TextButton(onClick={frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze")}
-   TextButton(onClick={historyBuffer.clear();history=emptyList()}){Text("Clear")}
   }
-  if(geq) {
-   Row(verticalAlignment=Alignment.CenterVertically) {
-    TextButton(onClick={rack=if(rack==8)1 else rack+1}){Text("Rack "+rack)}
-    TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A / Stereo" else "B")}
-    TextButton(onClick={val r=rack;val b=bank;eqScope.launch { gains=null;confirmed=false; val v=withContext(Dispatchers.IO){runCatching{readGeq(r,b)}.getOrNull()};if(r==rack&&b==bank)gains=v }}){Text("Sync")}
-    TextButton(enabled=gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "Unlock GEQ")}
-    TextButton(onClick={offset=if(offset>=60f)-10f else offset+5f}){Text("RTA Gain "+offset.toInt()+" dB")}
+  if(settingsOpen) AlertDialog(onDismissRequest={settingsOpen=false},title={Text("RTA Settings")},text={
+   Column(Modifier.verticalScroll(rememberScrollState())) {
+    Text("Source")
+    Row {
+     TextButton(onClick={mixer=false;if(!micGranted)permission.launch(android.Manifest.permission.RECORD_AUDIO)}){Text(if(!mixer)"● MIC" else "MIC")}
+     TextButton(onClick={mixer=true}){Text(if(mixer)"● M32 Follow" else "M32 Follow")}
+    }
+    Text("RTA Offset: "+offset.toInt()+" dB")
+    Slider(value=offset,onValueChange={offset=it},valueRange=-10f..60f)
+    Text("Averaging")
+    Row { listOf(0,100,200,500).forEach { ms->TextButton(onClick={averaging=ms}){Text((if(averaging==ms)"● " else "")+if(ms==0)"None" else ms.toString()+" ms",fontSize=11.sp)} } }
+    Row { listOf(1000,1500,2000).forEach { ms->TextButton(onClick={averaging=ms}){Text((if(averaging==ms)"● " else "")+(ms/1000f)+" sec")} } }
+    Text("Style")
+    Row { RtaMode.entries.forEach { m->TextButton(onClick={mode=m;geq=false}){Text((if(!geq&&mode==m)"● " else "")+m.name,fontSize=10.sp)} } }
+    Text("GEQ")
+    Row { TextButton(onClick={geq=true}){Text("31 Band GEQ")};TextButton(onClick={rack=if(rack==8)1 else rack+1}){Text("Rack "+rack)};TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A" else "B")} }
+    Row { TextButton(onClick={val r=rack;val b=bank;eqScope.launch { gains=null;confirmed=false; val v=withContext(Dispatchers.IO){runCatching{readGeq(r,b)}.getOrNull()};if(r==rack&&b==bank)gains=v }}){Text("Sync")}
+     TextButton(enabled=gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "Unlock GEQ")}
+    }
+    Text("Range "+floor.toInt()+" dB")
+    Slider(value=floor,onValueChange={floor=it},valueRange=-120f..-30f)
+    Row { TextButton(onClick={seconds=when(seconds){10->30;30->60;else->10}}){Text("History "+seconds+"s")};TextButton(onClick={style=if(style==RtaStyle.SMOOTH)RtaStyle.PIXEL_LED else RtaStyle.SMOOTH}){Text(style.name)};TextButton(onClick={historyBuffer.clear();history=emptyList()}){Text("Clear")} }
    }
+  },confirmButton={TextButton(onClick={settingsOpen=false}){Text("Done")}})
+  if(geq) {
    val g=gains
    GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,Modifier.fillMaxWidth().weight(1f),confirmed&&g!=null&&mixer){i,v->pending=i to v}
    pending?.let { (i,v) -> AlertDialog(onDismissRequest={pending=null},title={Text("Rack "+rack+" · "+bandHz[i]+" Hz")},text={Text("Set "+v+" dB?")},confirmButton={TextButton(onClick={pending=null;val r=rack;val b=bank;eqScope.launch {val result=withContext(Dispatchers.IO){runCatching{writeGeq(r,b,i,v);readGeq(r,b)}.getOrNull()};if(r==rack&&b==bank){gains=result;confirmed=false}}}){Text("Apply")}},dismissButton={TextButton(onClick={pending=null}){Text("Cancel")}}) }
   } else RtaDisplay(levels.map{it+offset},history,mode,floor,style,Modifier.fillMaxWidth().weight(1f),peakHoldSetting="1 sec")
   Row(Modifier.fillMaxWidth()){bandHz.forEach { hz -> Text(if(hz>=1000)(hz/1000f).toString().removeSuffix(".0")+"k" else hz.toString(),Modifier.weight(1f),fontSize=7.sp,maxLines=1,textAlign=TextAlign.Center) }}
-  Row(verticalAlignment=Alignment.CenterVertically) {
-   Text(status,Modifier.weight(1f),fontSize=10.sp,maxLines=1)
-   TextButton(onClick={seconds=when(seconds){10->30;30->60;else->10}}){Text("History "+seconds+"s",fontSize=10.sp)}
-   TextButton(onClick={floor=if(floor<=-100f)-60f else floor-20f}){Text(floor.toInt().toString()+" dB",fontSize=10.sp)}
-   TextButton(onClick={style=if(style==RtaStyle.SMOOTH)RtaStyle.PIXEL_LED else RtaStyle.SMOOTH}){Text(style.name,fontSize=10.sp)}
-  }
+
  }
 }
 
