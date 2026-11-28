@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
    var armedAt by remember { mutableLongStateOf(0L) }
    var fadeStatus by remember { mutableStateOf("IDLE") }
    var countdown by remember { mutableStateOf("--:--:--") }
+   fun arm(at:Long,test:Boolean) { startForegroundService(Intent(this@MainActivity,FadeService::class.java).putExtra("target",at).putExtra("test",test).putExtra("repeat",repeatDaily).putExtra("lock",lockAfter)); armedAt=at; fadeStatus="ARMED" }
    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat().coerceAtLeast(1f)
    LaunchedEffect(Unit) {
     while(true) {
@@ -72,21 +73,9 @@ class MainActivity : ComponentActivity() {
      song = media?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "No media metadata"
      source = when(media?.packageName) { "com.google.android.youtube" -> "YouTube"; "com.google.android.apps.youtube.music" -> "YouTube Music"; null -> "—"; else -> media.packageName }
      val target = (now.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0); if(timeInMillis <= now.timeInMillis) add(Calendar.DAY_OF_YEAR,1) }
-     val sec = ((if(armedAt > 0L) armedAt else target.timeInMillis)-now.timeInMillis).coerceAtLeast(0L)/1000
-     if(armedAt > 0L && armedAt-now.timeInMillis <= 6000L) {
-      val start = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-      val begin = android.os.SystemClock.elapsedRealtime()
-      fadeStatus = "FADING"
-      while(armedAt > 0L) {
-       val p = ((android.os.SystemClock.elapsedRealtime()-begin)/6000.0).coerceIn(0.0,1.0)
-       val level = (start*(1-p*p*(3-2*p))).toInt()
-       audio.setStreamVolume(AudioManager.STREAM_MUSIC,level,0); volume=level.toFloat()
-       clock = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-       if(p>=1.0) { runCatching { media?.transportControls?.pause() }; armedAt=if(repeatDaily && !testMode) Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR,1); set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0) }.timeInMillis else 0L; fadeStatus="STOP REQUESTED"; if(!testMode && lockAfter && admin.isAdminActive(adminComponent)) runCatching { admin.lockNow() }; break }
-       delay(50)
-      }
-      if(fadeStatus=="CANCELLED") audio.setStreamVolume(AudioManager.STREAM_MUSIC,start,0)
-     }
+     armedAt=prefs.getLong("active_target",0L)
+     fadeStatus=prefs.getString("active_status","IDLE") ?: "IDLE"
+     val sec = ((if(armedAt>0L) armedAt else target.timeInMillis)-now.timeInMillis).coerceAtLeast(0L)/1000
      countdown = String.format(Locale.US,"%02d:%02d:%02d",sec/3600,sec/60%60,sec%60)
      delay(500)
     }
@@ -98,6 +87,9 @@ class MainActivity : ComponentActivity() {
        Text("PERMISSION SETUP",fontSize=28.sp)
        Text("Allow notification access to read active music sessions.")
        Button(onClick={startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}) { Text("Grant media access") }
+       TextButton(onClick={if(android.os.Build.VERSION.SDK_INT>=33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),42)}) { Text("อนุญาตการแจ้งเตือน Timer") }
+       TextButton(onClick={startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}) { Text("ตั้งค่าการทำงานเบื้องหลัง") }
+       TextButton(onClick={startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))}) { Text("อนุญาตล็อกหน้าจอ") }
       }
      } else if(standby) {
       Column(Modifier.fillMaxSize().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
@@ -126,7 +118,7 @@ class MainActivity : ComponentActivity() {
         OutlinedButton(enabled=armedAt==0L,onClick={TimePickerDialog(this@MainActivity,{_,h,m -> hour=h;minute=m},hour,minute,true).show()}) { Text(String.format(Locale.US,"STOP AT  %02d:%02d",hour,minute)) }
         Text(countdown,fontSize=32.sp,color=Color(0xFFFFBB64))
         Text(if(armedAt>0L) "TIMER ARMED" else fadeStatus)
-        Button(onClick={ if(armedAt>0L) { armedAt=0L; fadeStatus="CANCELLED" } else { testMode=false; armedAt=Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0); if(timeInMillis<=System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR,1) }.timeInMillis; fadeStatus="ARMED" } }) { Text(if(armedAt>0L) "CANCEL TIMER" else "ARM TIMER") }
+        Button(onClick={ if(armedAt>0L) { startService(Intent(this@MainActivity,FadeService::class.java).setAction("CANCEL")); armedAt=0L; fadeStatus="CANCELLED" } else { testMode=false; arm(Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0); if(timeInMillis<=System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR,1) }.timeInMillis,false) } }) { Text(if(armedAt>0L) "CANCEL TIMER" else "ARM TIMER") }
        }
        Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Text("NOW PLAYING",color=MaterialTheme.colorScheme.primary)
@@ -135,14 +127,14 @@ class MainActivity : ComponentActivity() {
         Text("DEVICE MEDIA VOLUME  ${(volume/max*100).toInt()}%")
         Slider(value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
         Text("Per-app volume unavailable for local media")
-        Row { TextButton(onClick={standby=true}) { Text("StandBy") }; TextButton(onClick={if(armedAt==0L){testMode=true;armedAt=System.currentTimeMillis()+6000;fadeStatus="ARMED"}}) { Text("Test Fade") } }
+        Row { TextButton(onClick={standby=true}) { Text("StandBy") }; TextButton(onClick={if(armedAt==0L){testMode=true;arm(System.currentTimeMillis()+6000,true)}}) { Text("Test Fade") } }
         Row(verticalAlignment=Alignment.CenterVertically) {
          Checkbox(checked=lockAfter,onCheckedChange={enabled -> lockAfter=enabled; if(enabled && !admin.isAdminActive(adminComponent)) startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))})
          Text("ล็อกหน้าจอหลังหยุดเพลง")
         }
         Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked=repeatDaily,onCheckedChange={repeatDaily=it}); Text("ตั้งซ้ำทุกวัน") }
         Text("ปิดเครื่อง: ต้องมีสิทธิ์ระบบเพิ่มเติม",fontSize=12.sp)
-        Text("6s FADE • Foreground only",fontSize=12.sp)
+        Text("6s FADE • Background service",fontSize=12.sp)
        }
       }
      }
