@@ -34,7 +34,12 @@ class MainActivity : ComponentActivity() {
   val sessions = getSystemService(MediaSessionManager::class.java)
   val component = ComponentName(this, MediaAccess::class.java)
   setContent {
-   var clock by remember { mutableStateOf("") }
+   var clock by remember { mutableStateOf("00:00:00") }
+   var thaiDate by remember { mutableStateOf("") }
+   var standby by remember { mutableStateOf(false) }
+   var lockAfter by remember { mutableStateOf(false) }
+   val admin = getSystemService(android.app.admin.DevicePolicyManager::class.java)
+   val adminComponent = ComponentName(this, FadeAdmin::class.java)
    var volume by remember { mutableFloatStateOf(0f) }
    var song by remember { mutableStateOf("No media metadata") }
    var source by remember { mutableStateOf("—") }
@@ -50,6 +55,7 @@ class MainActivity : ComponentActivity() {
     while(true) {
      val now = Calendar.getInstance()
      clock = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+     thaiDate = SimpleDateFormat("EEEE d MMMM yyyy", Locale("th","TH")).format(Date())
      volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
      allowed = android.app.NotificationManager::class.java.let { getSystemService(it).isNotificationListenerAccessGranted(component) }
      val active = runCatching { sessions.getActiveSessions(component) }.getOrDefault(emptyList())
@@ -67,9 +73,11 @@ class MainActivity : ComponentActivity() {
        val p = ((android.os.SystemClock.elapsedRealtime()-begin)/6000.0).coerceIn(0.0,1.0)
        val level = (start*(1-p*p*(3-2*p))).toInt()
        audio.setStreamVolume(AudioManager.STREAM_MUSIC,level,0); volume=level.toFloat()
-       if(p>=1.0) { runCatching { media?.transportControls?.pause() }; armedAt=0L; fadeStatus="STOP REQUESTED"; break }
+       clock = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+       if(p>=1.0) { runCatching { media?.transportControls?.pause() }; armedAt=0L; fadeStatus="STOP REQUESTED"; if(lockAfter && admin.isAdminActive(adminComponent)) runCatching { admin.lockNow() }; break }
        delay(50)
       }
+      if(fadeStatus=="CANCELLED") audio.setStreamVolume(AudioManager.STREAM_MUSIC,start,0)
      }
      countdown = String.format(Locale.US,"%02d:%02d:%02d",sec/3600,sec/60%60,sec%60)
      delay(500)
@@ -83,16 +91,29 @@ class MainActivity : ComponentActivity() {
        Text("Allow notification access to read active music sessions.")
        Button(onClick={startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}) { Text("Grant media access") }
       }
+     } else if(standby) {
+      Column(Modifier.fillMaxSize().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+       Row(verticalAlignment=Alignment.CenterVertically) {
+        Text(clock.take(2),fontSize=120.sp,fontWeight=FontWeight.Black,color=Color(0xFFDF65B6))
+        Text(":",fontSize=90.sp,color=Color.Gray)
+        Text(clock.drop(3).take(2),fontSize=120.sp,fontWeight=FontWeight.Black,color=Color(0xFFA58AFF))
+        Text(":"+clock.takeLast(2),fontSize=64.sp,color=Color(0xFFDF65B6))
+       }
+       Text(thaiDate,fontSize=18.sp,color=Color.LightGray)
+       Text(if(armedAt>0L) "หยุดเพลงใน $countdown" else fadeStatus)
+       TextButton(onClick={standby=false}) { Text("กลับหน้าควบคุม") }
+      }
      } else {
       Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement=Arrangement.spacedBy(16.dp)) {
        Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Text("KAI AUTO FADE",color=MaterialTheme.colorScheme.primary,fontSize=20.sp)
         Row(verticalAlignment=Alignment.CenterVertically) {
-         Text(clock.take(2),fontSize=96.sp,fontWeight=FontWeight.Black,color=Color(0xFFDF65B6),letterSpacing=(-6).sp)
-         Text(":",fontSize=80.sp,fontWeight=FontWeight.Black,color=Color(0xFF999999))
+         Text(clock.take(2),fontSize=64.sp,fontWeight=FontWeight.Black,color=Color(0xFFDF65B6),letterSpacing=(-3).sp)
+         Text(":",fontSize=52.sp,fontWeight=FontWeight.Black,color=Color(0xFF999999))
          Text(clock.drop(3).take(2),fontSize=96.sp,fontWeight=FontWeight.Black,color=Color(0xFFA58AFF),letterSpacing=(-6).sp)
+         Text(":"+clock.takeLast(2),fontSize=32.sp,fontWeight=FontWeight.Bold,color=Color(0xFFDF65B6))
         }
-        Text("LOCAL TIME")
+        Text(thaiDate,fontSize=13.sp,color=Color.LightGray)
         OutlinedButton(onClick={TimePickerDialog(this@MainActivity,{_,h,m -> hour=h;minute=m},hour,minute,true).show()}) { Text(String.format(Locale.US,"STOP AT  %02d:%02d",hour,minute)) }
         Text(countdown,fontSize=32.sp,color=Color(0xFFFFBB64))
         Text(if(armedAt>0L) "TIMER ARMED" else fadeStatus)
@@ -106,7 +127,13 @@ class MainActivity : ComponentActivity() {
         Text("DEVICE MEDIA VOLUME  ${(volume/max*100).toInt()}%")
         Slider(value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
         Text("Per-app volume unavailable for local media")
-        Text("6s FADE • Pause media • Foreground only")
+        Row { TextButton(onClick={standby=true}) { Text("StandBy") }; TextButton(onClick={if(armedAt==0L){armedAt=System.currentTimeMillis()+6000;fadeStatus="ARMED"}}) { Text("Test Fade") } }
+        Row(verticalAlignment=Alignment.CenterVertically) {
+         Checkbox(checked=lockAfter,onCheckedChange={enabled -> lockAfter=enabled; if(enabled && !admin.isAdminActive(adminComponent)) startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))})
+         Text("ล็อกหน้าจอหลังหยุดเพลง")
+        }
+        Text("ปิดเครื่อง: ต้องมีสิทธิ์ระบบเพิ่มเติม",fontSize=12.sp)
+        Text("6s FADE • Foreground only",fontSize=12.sp)
        }
       }
      }
