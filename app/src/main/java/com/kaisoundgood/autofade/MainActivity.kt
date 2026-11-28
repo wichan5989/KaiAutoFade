@@ -12,6 +12,8 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -30,6 +32,7 @@ class MainActivity : ComponentActivity() {
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
   window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  val prefs = getSharedPreferences("fade_settings", MODE_PRIVATE)
   val audio = getSystemService(AudioManager::class.java)
   val sessions = getSystemService(MediaSessionManager::class.java)
   val component = ComponentName(this, MediaAccess::class.java)
@@ -37,7 +40,7 @@ class MainActivity : ComponentActivity() {
    var clock by remember { mutableStateOf("00:00:00") }
    var thaiDate by remember { mutableStateOf("") }
    var standby by remember { mutableStateOf(false) }
-   var lockAfter by remember { mutableStateOf(false) }
+   var lockAfter by remember { mutableStateOf(prefs.getBoolean("lock",false)) }
    val admin = getSystemService(android.app.admin.DevicePolicyManager::class.java)
    val adminComponent = ComponentName(this, FadeAdmin::class.java)
    var volume by remember { mutableFloatStateOf(0f) }
@@ -45,8 +48,13 @@ class MainActivity : ComponentActivity() {
    var source by remember { mutableStateOf("—") }
    var playing by remember { mutableStateOf(false) }
    var allowed by remember { mutableStateOf(false) }
-   var hour by remember { mutableIntStateOf(4) }
-   var minute by remember { mutableIntStateOf(0) }
+   var hour by remember { mutableIntStateOf(prefs.getInt("hour",4)) }
+   var minute by remember { mutableIntStateOf(prefs.getInt("minute",0)) }
+   var pulse by remember { mutableStateOf(true) }
+   var repeatDaily by remember { mutableStateOf(prefs.getBoolean("repeat",false)) }
+   var testMode by remember { mutableStateOf(false) }
+   LaunchedEffect(Unit) { while(true) { pulse=!pulse; delay(450) } }
+   LaunchedEffect(hour,minute,lockAfter,repeatDaily) { prefs.edit().putInt("hour",hour).putInt("minute",minute).putBoolean("lock",lockAfter).putBoolean("repeat",repeatDaily).apply() }
    var armedAt by remember { mutableLongStateOf(0L) }
    var fadeStatus by remember { mutableStateOf("IDLE") }
    var countdown by remember { mutableStateOf("--:--:--") }
@@ -74,7 +82,7 @@ class MainActivity : ComponentActivity() {
        val level = (start*(1-p*p*(3-2*p))).toInt()
        audio.setStreamVolume(AudioManager.STREAM_MUSIC,level,0); volume=level.toFloat()
        clock = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-       if(p>=1.0) { runCatching { media?.transportControls?.pause() }; armedAt=0L; fadeStatus="STOP REQUESTED"; if(lockAfter && admin.isAdminActive(adminComponent)) runCatching { admin.lockNow() }; break }
+       if(p>=1.0) { runCatching { media?.transportControls?.pause() }; armedAt=if(repeatDaily && !testMode) Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR,1); set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0) }.timeInMillis else 0L; fadeStatus="STOP REQUESTED"; if(!testMode && lockAfter && admin.isAdminActive(adminComponent)) runCatching { admin.lockNow() }; break }
        delay(50)
       }
       if(fadeStatus=="CANCELLED") audio.setStreamVolume(AudioManager.STREAM_MUSIC,start,0)
@@ -100,6 +108,7 @@ class MainActivity : ComponentActivity() {
         Text(":"+clock.takeLast(2),fontSize=64.sp,color=Color(0xFFDF65B6))
        }
        Text(thaiDate,fontSize=18.sp,color=Color.LightGray)
+       PlayingStrip(source,playing,fadeStatus=="FADING",pulse)
        Text(if(armedAt>0L) "หยุดเพลงใน $countdown" else fadeStatus)
        TextButton(onClick={standby=false}) { Text("กลับหน้าควบคุม") }
       }
@@ -110,28 +119,28 @@ class MainActivity : ComponentActivity() {
         Row(verticalAlignment=Alignment.CenterVertically) {
          Text(clock.take(2),fontSize=64.sp,fontWeight=FontWeight.Black,color=Color(0xFFDF65B6),letterSpacing=(-3).sp)
          Text(":",fontSize=52.sp,fontWeight=FontWeight.Black,color=Color(0xFF999999))
-         Text(clock.drop(3).take(2),fontSize=96.sp,fontWeight=FontWeight.Black,color=Color(0xFFA58AFF),letterSpacing=(-6).sp)
+         Text(clock.drop(3).take(2),fontSize=64.sp,fontWeight=FontWeight.Black,color=Color(0xFFA58AFF),letterSpacing=(-3).sp)
          Text(":"+clock.takeLast(2),fontSize=32.sp,fontWeight=FontWeight.Bold,color=Color(0xFFDF65B6))
         }
         Text(thaiDate,fontSize=13.sp,color=Color.LightGray)
-        OutlinedButton(onClick={TimePickerDialog(this@MainActivity,{_,h,m -> hour=h;minute=m},hour,minute,true).show()}) { Text(String.format(Locale.US,"STOP AT  %02d:%02d",hour,minute)) }
+        OutlinedButton(enabled=armedAt==0L,onClick={TimePickerDialog(this@MainActivity,{_,h,m -> hour=h;minute=m},hour,minute,true).show()}) { Text(String.format(Locale.US,"STOP AT  %02d:%02d",hour,minute)) }
         Text(countdown,fontSize=32.sp,color=Color(0xFFFFBB64))
         Text(if(armedAt>0L) "TIMER ARMED" else fadeStatus)
-        Button(onClick={ if(armedAt>0L) { armedAt=0L; fadeStatus="CANCELLED" } else { armedAt=Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0); if(timeInMillis<=System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR,1) }.timeInMillis; fadeStatus="ARMED" } }) { Text(if(armedAt>0L) "CANCEL TIMER" else "ARM TIMER") }
+        Button(onClick={ if(armedAt>0L) { armedAt=0L; fadeStatus="CANCELLED" } else { testMode=false; armedAt=Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0); if(timeInMillis<=System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR,1) }.timeInMillis; fadeStatus="ARMED" } }) { Text(if(armedAt>0L) "CANCEL TIMER" else "ARM TIMER") }
        }
        Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Text("NOW PLAYING",color=MaterialTheme.colorScheme.primary)
         Text(song,fontSize=24.sp,maxLines=2)
-        Text(source)
-        Text(if(playing) "● PLAYING" else "■ NOT PLAYING",color=if(playing) Color(0xFF36D6BC) else Color.Gray)
+        PlayingStrip(source,playing,fadeStatus=="FADING",pulse)
         Text("DEVICE MEDIA VOLUME  ${(volume/max*100).toInt()}%")
         Slider(value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
         Text("Per-app volume unavailable for local media")
-        Row { TextButton(onClick={standby=true}) { Text("StandBy") }; TextButton(onClick={if(armedAt==0L){armedAt=System.currentTimeMillis()+6000;fadeStatus="ARMED"}}) { Text("Test Fade") } }
+        Row { TextButton(onClick={standby=true}) { Text("StandBy") }; TextButton(onClick={if(armedAt==0L){testMode=true;armedAt=System.currentTimeMillis()+6000;fadeStatus="ARMED"}}) { Text("Test Fade") } }
         Row(verticalAlignment=Alignment.CenterVertically) {
          Checkbox(checked=lockAfter,onCheckedChange={enabled -> lockAfter=enabled; if(enabled && !admin.isAdminActive(adminComponent)) startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))})
          Text("ล็อกหน้าจอหลังหยุดเพลง")
         }
+        Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked=repeatDaily,onCheckedChange={repeatDaily=it}); Text("ตั้งซ้ำทุกวัน") }
         Text("ปิดเครื่อง: ต้องมีสิทธิ์ระบบเพิ่มเติม",fontSize=12.sp)
         Text("6s FADE • Foreground only",fontSize=12.sp)
        }
@@ -140,5 +149,15 @@ class MainActivity : ComponentActivity() {
     }
    }
   }
+ }
+}
+
+@Composable
+private fun PlayingStrip(source:String, playing:Boolean, fading:Boolean, pulse:Boolean) {
+ val color = if(fading) Color(0xFFFFBB64) else if(playing) Color(0xFF36D6BC) else Color.Gray
+ Row(Modifier.fillMaxWidth().background(color.copy(alpha=if((playing||fading)&&pulse) .22f else .07f),RoundedCornerShape(8.dp)).padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+  Box(Modifier.width(5.dp).height(32.dp).background(color.copy(alpha=if((playing||fading)&& !pulse) .25f else 1f),RoundedCornerShape(3.dp)))
+  Column(Modifier.weight(1f)) { Text(source,maxLines=1); Text(if(fading) "FADING" else if(playing) "PLAYING" else "STOPPED",color=color,fontSize=12.sp) }
+  if(playing||fading) Row(horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically) { repeat(6) { i -> Box(Modifier.width(4.dp).height((if(pulse) 8+i*3 else 23-i*3).dp).background(color,RoundedCornerShape(2.dp))) } }
  }
 }
