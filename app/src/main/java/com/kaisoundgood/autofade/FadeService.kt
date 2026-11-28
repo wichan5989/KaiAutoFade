@@ -21,27 +21,30 @@ class FadeService : Service() {
  override fun onBind(intent:Intent?)=null
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
   if(intent?.action=="CANCEL"){cancel();return START_NOT_STICKY}
-  if(intent==null){stopSelf();return START_NOT_STICKY}
+  if(intent==null && prefs.getLong("active_target",0L)<=System.currentTimeMillis()){target=0;save("TIMER INTERRUPTED");stopSelf();return START_NOT_STICKY}
   handler.removeCallbacksAndMessages(null)
-  target=intent.getLongExtra("target",0)
-  test=intent.getBooleanExtra("test",false)
-  repeat=intent.getBooleanExtra("repeat",false)
-  lock=intent.getBooleanExtra("lock",false)
+  target=intent?.getLongExtra("target",0) ?: prefs.getLong("active_target",0L)
+  test=intent?.getBooleanExtra("test",false) ?: prefs.getBoolean("active_test",false)
+  repeat=intent?.getBooleanExtra("repeat",false) ?: prefs.getBoolean("active_repeat",false)
+  lock=intent?.getBooleanExtra("lock",false) ?: prefs.getBoolean("active_lock",false)
+  if(intent==null && prefs.getString("active_status","")=="FADING"){target=0;save("FADE INTERRUPTED");stopSelf();return START_NOT_STICKY}
+  wake?.let { if(it.isHeld) it.release() }
+  prefs.edit().putBoolean("active_test",test).putBoolean("active_repeat",repeat).putBoolean("active_lock",lock).apply()
   val nm=getSystemService(NotificationManager::class.java)
   nm.createNotificationChannel(NotificationChannel("timer","Kai Auto Fade timer",NotificationManager.IMPORTANCE_LOW))
   val open=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
   val stop=PendingIntent.getService(this,2,Intent(this,FadeService::class.java).setAction("CANCEL"),PendingIntent.FLAG_IMMUTABLE)
-  startForeground(41,Notification.Builder(this,"timer").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("Kai Auto Fade").setContentText("Timer armed").setContentIntent(open).addAction(Notification.Action.Builder(null,"Cancel",stop).build()).setOngoing(true).build())
+  startForeground(41,Notification.Builder(this,"timer").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("Kai Auto Fade").setContentText("Timer armed • "+java.text.SimpleDateFormat("HH:mm",java.util.Locale.US).format(java.util.Date(target))).setWhen(target).setUsesChronometer(true).setChronometerCountDown(true).setContentIntent(open).addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,android.R.drawable.ic_menu_close_clear_cancel),"Cancel",stop).build()).setOngoing(true).build())
   wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"KaiAutoFade:timer").apply { acquire(26*60*60*1000L) }
   save("ARMED")
   handler.post(tick)
-  return START_NOT_STICKY
+  return START_STICKY
  }
  private fun save(status:String){prefs.edit().putLong("active_target",target).putString("active_status",status).apply()}
  private val tick=object:Runnable{
   override fun run(){
    if(target<=0){cancel();return}
-   if(target-System.currentTimeMillis()>6000){handler.postDelayed(this,250);return}
+   if(target-System.currentTimeMillis()>6000){handler.postDelayed(this,500);return}
    if(original==null){original=audio.getStreamVolume(AudioManager.STREAM_MUSIC);begin=SystemClock.elapsedRealtime();save("FADING")}
    val p=((SystemClock.elapsedRealtime()-begin)/6000.0).coerceIn(0.0,1.0)
    runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,(original!!*(1-p*p*(3-2*p))).toInt(),0) }
@@ -58,5 +61,5 @@ class FadeService : Service() {
   }
  }
  private fun cancel(){handler.removeCallbacksAndMessages(null);original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };original=null;target=0;save("CANCELLED");stopSelf()}
- override fun onDestroy(){handler.removeCallbacksAndMessages(null);wake?.let{if(it.isHeld)it.release()};super.onDestroy()}
+ override fun onDestroy(){handler.removeCallbacksAndMessages(null); original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };wake?.let{if(it.isHeld)it.release()};super.onDestroy()}
 }
