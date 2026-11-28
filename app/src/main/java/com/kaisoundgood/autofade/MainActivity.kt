@@ -547,6 +547,11 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var geq by remember { mutableStateOf(true) }
  var settingsOpen by remember { mutableStateOf(false) }
  var averaging by remember { mutableIntStateOf(0) }
+ var peakHold by remember { mutableIntStateOf(3000) }
+ var peakMenu by remember { mutableStateOf(false) }
+ var peakReset by remember { mutableIntStateOf(0) }
+ val peakLabels=listOf("Off","Inf.","4 sec","3 sec","2 sec","1 sec","0.5 sec")
+ val peakTimes=listOf(0,-1,4000,3000,2000,1000,500)
  val averagingNow by rememberUpdatedState(averaging)
  var offset by remember { mutableFloatStateOf(20f) }
  var rack by remember { mutableIntStateOf(7) }
@@ -657,6 +662,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     Text("Averaging")
     Row { listOf(0,100,200,500).forEach { ms->TextButton(onClick={averaging=ms}){Text((if(averaging==ms)"● " else "")+if(ms==0)"None" else ms.toString()+" ms",fontSize=11.sp)} } }
     Row { listOf(1000,1500,2000).forEach { ms->TextButton(onClick={averaging=ms}){Text((if(averaging==ms)"● " else "")+(ms/1000f)+" sec")} } }
+    TextButton(onClick={peakMenu=true}){Text("Peak Hold: "+peakLabels[peakTimes.indexOf(peakHold)])}
+    TextButton(onClick={peakReset++}){Text("Reset Peaks")}
     Text("Style")
     Row { RtaMode.entries.forEach { m->TextButton(onClick={mode=m;geq=true}){Text((if(mode==m)"● " else "")+m.name,fontSize=10.sp)} } }
     Text(eqStatus)
@@ -670,9 +677,16 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     Row { TextButton(onClick={seconds=when(seconds){10->30;30->60;else->10}}){Text("History "+seconds+"s")};TextButton(onClick={style=if(style==RtaStyle.SMOOTH)RtaStyle.PIXEL_LED else RtaStyle.SMOOTH}){Text(style.name)};TextButton(onClick={historyBuffer.clear();history=emptyList()}){Text("Clear")} }
    }
   },confirmButton={TextButton(onClick={settingsOpen=false}){Text("Done")}})
+  if(peakMenu) AlertDialog(onDismissRequest={peakMenu=false},title={Text("Peak Hold")},text={
+   Column(Modifier.verticalScroll(rememberScrollState())) {
+    peakTimes.forEachIndexed { i,t ->
+     OutlinedButton(onClick={peakHold=t;peakReset++;peakMenu=false},modifier=Modifier.fillMaxWidth(),border=androidx.compose.foundation.BorderStroke(1.dp,if(peakHold==t)Color(0xFF57D84C) else Color.Gray)){Text(peakLabels[i])}
+    }
+   }
+  },confirmButton={TextButton(onClick={peakMenu=false}){Text("Close")}})
   if(geq) {
    val g=gains
-   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,Modifier.fillMaxWidth().weight(1f),confirmed&&g!=null&&mixer){i,v-> val r=rack;val b=bank;confirmed=false;eqScope.launch { val result=withContext(Dispatchers.IO){runCatching{writeGeq(r,b,i,v);readGeq(r,b)}};if(r==rack&&b==bank){gains=result.getOrNull();confirmed=result.isSuccess&&mixer;eqStatus=if(result.isSuccess)"GEQ readback "+(gains?.get(i)?:0f)+" dB" else "Write: "+result.exceptionOrNull()?.message} } }
+   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&g!=null&&mixer){i,v-> val r=rack;val b=bank;confirmed=false;eqScope.launch { val result=withContext(Dispatchers.IO){runCatching{writeGeq(r,b,i,v);readGeq(r,b)}};if(r==rack&&b==bank){gains=result.getOrNull();confirmed=result.isSuccess&&mixer;eqStatus=if(result.isSuccess)"GEQ readback "+(gains?.get(i)?:0f)+" dB" else "Write: "+result.exceptionOrNull()?.message} } }
    pending?.let { (i,v) -> AlertDialog(onDismissRequest={pending=null},title={Text("Rack "+rack+" · "+bandHz[i]+" Hz")},text={Text("Set "+v+" dB?")},confirmButton={TextButton(onClick={pending=null;val r=rack;val b=bank;eqScope.launch {val result=withContext(Dispatchers.IO){runCatching{writeGeq(r,b,i,v);readGeq(r,b)}.getOrNull()};if(r==rack&&b==bank){gains=result;confirmed=false}}}){Text("Apply")}},dismissButton={TextButton(onClick={pending=null}){Text("Cancel")}}) }
   } else RtaDisplay(levels.map{it+offset},history,mode,floor,style,Modifier.fillMaxWidth().weight(1f),peakHoldSetting="1 sec")
   Row(Modifier.fillMaxWidth()){bandHz.forEach { hz -> Text(if(hz>=1000)(hz/1000f).toString().removeSuffix(".0")+"k" else hz.toString(),Modifier.weight(1f),fontSize=7.sp,maxLines=1,textAlign=TextAlign.Center) }}
@@ -711,8 +725,10 @@ private fun readGeq(r:Int,b:Int):List<Float> = DatagramSocket().use { socket ->
 private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  socket.connect(InetAddress.getByName("192.168.0.100"),10023);socket.soTimeout=350;geqCheck(socket,r,b);geqSend(socket,geqPath(r,b,i),(v.coerceIn(-15f,15f)+15f)/30f)
 }}
-@Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,mode:RtaMode,history:List<List<Float>>,offset:Float,modifier:Modifier,enabled:Boolean,onSet:(Int,Float)->Unit){
+@Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,mode:RtaMode,history:List<List<Float>>,offset:Float,peakHold:Int,peakReset:Int,mixer:Boolean,modifier:Modifier,enabled:Boolean,onSet:(Int,Float)->Unit){
  val callback by rememberUpdatedState(onSet)
+ val peaks=remember(peakHold,peakReset,mixer){FloatArray(31){Float.NEGATIVE_INFINITY}}
+ val peakAt=remember(peakHold,peakReset,mixer){LongArray(31)}
  var dragBand by remember { mutableIntStateOf(-1) }
  var dragValue by remember { mutableFloatStateOf(0f) }
  Canvas(modifier.background(Color(0xFF15171A)).pointerInput(enabled){if(enabled){var band=0;var v=0f;detectDragGestures(onDragStart={p->band=(p.x/size.width*31).toInt().coerceIn(0,30);v=(15f-30f*p.y/size.height).coerceIn(-15f,15f);dragBand=band;dragValue=v},onDragEnd={dragBand=-1;callback(band,(v*2).roundToInt()/2f)},onDragCancel={dragBand=-1}){change,_->v=(15f-30f*change.position.y/size.height).coerceIn(-15f,15f);dragValue=v;change.consume()}}}){
@@ -724,6 +740,15 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  RtaMode.LINE->{val line=Path();levels.forEachIndexed{i,db->val y=h*(1-((db-floor)/(-floor)).coerceIn(0f,1f));if(i==0)line.moveTo(dx*.5f,y)else line.lineTo((i+.5f)*dx,y)};drawPath(line,Color.Cyan,style=Stroke(2f))}
  RtaMode.BAR->levels.forEachIndexed{i,db->val y=h*(1-((db-floor)/(-floor)).coerceIn(0f,1f));drawRect(heat(db,floor),Offset(i*dx+dx*.1f,y),Size(dx*.8f,h-y))}
  RtaMode.SPECTROGRAM->{val stride=max(1,(history.size+79)/80);val rows=history.filterIndexed{i,_->i%stride==0};val rh=h/rows.size.coerceAtLeast(1);rows.forEachIndexed{j,row->row.forEachIndexed{i,db->drawRect(heat(db+offset,floor),Offset(i*dx,j*rh),Size(dx+1,rh+1))}}}
+ }
+ if(peakHold!=0 && mode!=RtaMode.SPECTROGRAM){
+  val now=android.os.SystemClock.elapsedRealtime()
+  levels.forEachIndexed{i,db->
+   val raw=db-offset
+   if(raw>=peaks[i] || (peakHold>0 && now-peakAt[i]>=peakHold)){peaks[i]=raw;peakAt[i]=now}
+   val y=h*(1-((peaks[i]+offset-floor)/(-floor)).coerceIn(0f,1f))
+   drawLine(Color(0xFFFFCC66),Offset((i+.12f)*dx,y),Offset((i+.88f)*dx,y),2.dp.toPx())
+  }
  }
  for(j in 0..6){val y=h*j/6;drawLine(Color.Gray.copy(alpha=.35f),Offset(0f,y),Offset(size.width,y))}
  gains.forEachIndexed{i,g->val x=(i+.5f)*dx;val y=h*(15f-(if(i==dragBand)dragValue else g))/30f;drawLine(Color(0xFF090A0B),Offset(x,0f),Offset(x,h),3f);drawRect(Brush.verticalGradient(listOf(Color.LightGray,Color.DarkGray,Color.LightGray),startY=y-8.dp.toPx(),endY=y+8.dp.toPx()),Offset(x-dx*.28f,y-8.dp.toPx()),Size(dx*.56f,16.dp.toPx()))}
