@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
    var exact by remember { mutableStateOf(false) }
    var notifications by remember { mutableStateOf(false) }
    var adminReady by remember { mutableStateOf(false) }
-   var lockAfter by remember { mutableStateOf(prefs.getBoolean("lock",false)) }
+   var lockAfter by remember { mutableStateOf(prefs.getBoolean("lock",true)) }
    val admin = getSystemService(android.app.admin.DevicePolicyManager::class.java)
    val adminComponent = ComponentName(this, FadeAdmin::class.java)
    var volume by remember { mutableFloatStateOf(0f) }
@@ -62,7 +62,7 @@ class MainActivity : ComponentActivity() {
    var armedAt by remember { mutableLongStateOf(0L) }
    var fadeStatus by remember { mutableStateOf("IDLE") }
    var countdown by remember { mutableStateOf("--:--:--") }
-   fun arm(at:Long,test:Boolean) { startForegroundService(Intent(this@MainActivity,FadeService::class.java).putExtra("target",at).putExtra("test",test).putExtra("repeat",repeatDaily).putExtra("lock",lockAfter)); armedAt=at; fadeStatus="ARMED" }
+   fun arm(at:Long,test:Boolean) { if(!test && lockAfter && !admin.isAdminActive(adminComponent)){setup=true;return}; startForegroundService(Intent(this@MainActivity,FadeService::class.java).putExtra("target",at).putExtra("test",test).putExtra("repeat",repeatDaily).putExtra("lock",lockAfter)); armedAt=at; fadeStatus="ARMED" }
    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat().coerceAtLeast(1f)
    LaunchedEffect(Unit) {
     while(true) {
@@ -143,7 +143,7 @@ class MainActivity : ComponentActivity() {
         }
         Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(enabled=armedAt==0L,checked=repeatDaily,onCheckedChange={repeatDaily=it}); Text("ตั้งซ้ำทุกวัน") }
         Text("หลัง Fade: "+if(lockAfter) "ล็อกหน้าจอ" else "หยุดเพลงเท่านั้น",fontSize=12.sp)
-        Text("Shutdown: ไม่รองรับสิทธิ์ Android ปกติ",fontSize=12.sp)
+        Text(if(lockAfter && !adminReady) "ต้องอนุญาต Device Admin ก่อนตั้งเวลา" else "ล็อกหน้าจอโดยไม่ต้อง Root",fontSize=12.sp)
         TextButton(onClick={if(android.os.Build.VERSION.SDK_INT>=31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:"+packageName)))}) { Text("สิทธิ์ตั้งเวลาแม่นยำ") }
         Text("6s FADE • Background service",fontSize=12.sp)
        }
