@@ -1,4 +1,16 @@
 package com.kaisoundgood.autofade
+import java.net.*
+import java.nio.*
+import kotlin.math.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
+import android.media.AudioRecord
+import android.media.AudioFormat
+import android.media.MediaRecorder
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Bundle
 import android.content.ComponentName
 import android.content.Intent
@@ -60,6 +72,7 @@ class MainActivity : ComponentActivity() {
    var clock by remember { mutableStateOf("00:00:00") }
    var thaiDate by remember { mutableStateOf("") }
    var options by remember { mutableStateOf(false) }
+   var rtaPage by remember { mutableStateOf(false) }
    var standby by remember { mutableStateOf(false) }
    var setup by remember { mutableStateOf(!prefs.getBoolean("setup_done",false)) }
    var exact by remember { mutableStateOf(false) }
@@ -181,6 +194,7 @@ class MainActivity : ComponentActivity() {
           Text("KAI SOUNDGOOD",style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFF829DBB),Color.White)),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact) 24.sp else 38.sp),maxLines=1)
           Text("━━  A U T O  F A D E  ━━",color=Color(0xFF00E5FF),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact) 12.sp else 18.sp)
          }
+         TextButton(onClick={rtaPage=!rtaPage;standby=false}) { Text(if(rtaPage) "HOME" else "+ RTA") }
          TextButton(onClick={standby=!standby}) { Text(if(standby) "หน้าหลัก" else "StandBy") }
          TextButton(onClick={options=true}) { Text("ตั้งค่า") }
         }
@@ -220,6 +234,7 @@ class MainActivity : ComponentActivity() {
           }
          }
         }
+        if(!standby && rtaPage) RtaMonitor(Modifier.fillMaxWidth().weight(1.6f))
         if(!standby) Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
          Column(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF19283D),Color(0xFF080C16),Color(0xFF102035))),RoundedCornerShape(20.dp)).border(1.dp,Color(0xFF356A9B),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
           Text("ตั้งเวลาหยุดเพลง",color=Color.LightGray,fontSize=14.sp)
@@ -308,6 +323,285 @@ private fun NeonClock(clock:String, modifier:Modifier, glow:Boolean) {
     }
     x+=92f
    }
+  }
+ }
+}
+
+class M32SpectrumProbe(ip:String) : java.io.Closeable {
+ private val socket=DatagramSocket().apply { connect(InetAddress.getByName(ip),10023);soTimeout=500 }
+ private fun str(s:String):ByteArray {val b=(s+"\u0000").toByteArray(Charsets.UTF_8);return b+ByteArray((4-b.size%4)%4)}
+ var sourceLabel:String="UNKNOWN"
+  private set
+ fun subscribe() {
+  val query=str("/-stat/rtasource");socket.send(DatagramPacket(query,query.size))
+  for(path in listOf("/meters/15")) {
+   val b=str("/meters")+str(",s")+str(path)
+   socket.send(DatagramPacket(b,b.size))
+  }
+ }
+ fun read():List<Float>? {
+  val p=DatagramPacket(ByteArray(4096),4096)
+  try {socket.receive(p)} catch(e:SocketTimeoutException){return null}
+  return try {
+   val b=ByteBuffer.wrap(p.data,0,p.length).order(ByteOrder.BIG_ENDIAN)
+   fun readStr():String {val start=b.position();while(b.hasRemaining()&&b.get()!=0.toByte()){};val end=b.position()-1;require(end>=start&&p.data[end]==0.toByte());b.position((b.position()+3) and -4);return String(p.data,start,end-start,Charsets.UTF_8)}
+   val path=readStr()
+   if(path=="/-stat/rtasource") {
+    require(readStr()==",i");val raw=b.int
+    val post=raw in 98..170;val n=if(post) raw-98 else raw
+    sourceLabel=when(n){in 0..31->"CH ${n+1}";in 32..39->"AUX ${n-31}";in 40..47->"FX RETURN ${n-39}";in 48..63->"BUS ${n-47}";in 64..69->"MATRIX ${n-63}";70->"LR";71->"MONO";72->"MONITOR";else->"UNKNOWN ($raw)"}+if(post) " POST" else " PRE"
+    return null
+   }
+   require(path=="/meters/15");require(readStr()==",b")
+   val len=b.int;require(len>=4&&len<=b.remaining());b.order(ByteOrder.LITTLE_ENDIAN)
+   val count=b.int
+   require(len==204 && count==50 && b.remaining()>=200)
+   List(100) { (b.short.toInt()/256f).also { require(it<=0f) } }
+  } catch(e:Exception){null}
+ }
+ override fun close(){socket.close()}
+}
+
+enum class CaptureKind { ANDROID_MIC, USB_INTERFACE, MIXER_RTA_VERIFIED }
+data class AudioFrame(val pcm: ShortArray, val sampleRate: Int, val timestampMs: Long, val source: CaptureKind)
+data class SpectrumFrame(val binsDbfs: DoubleArray, val binHz: Double, val timestampMs: Long, val source: CaptureKind)
+class RtaAudioPipeline(private val fftSize:Int=4096) {
+ init { require(fftSize in 256..16384 && fftSize.countOneBits()==1) }
+ fun process(frame: AudioFrame):SpectrumFrame? {
+  if(frame.sampleRate !in 8000..192000 || frame.pcm.size<fftSize) return null
+  val re=DoubleArray(fftSize);val im=DoubleArray(fftSize)
+  for(i in 0 until fftSize) re[i]=frame.pcm[i]/32768.0*(0.5-0.5*cos(2*PI*i/(fftSize-1)))
+  var j=0
+  for(i in 1 until fftSize){var bit=fftSize shr 1;while(j and bit !=0){j=j xor bit;bit=bit shr 1};j=j xor bit;if(i<j){val tmp=re[i];re[i]=re[j];re[j]=tmp}}
+  var len=2
+  while(len<=fftSize){val theta=-2*PI/len;val wr=cos(theta);val wi=sin(theta)
+   for(start in 0 until fftSize step len){var cr=1.0;var ci=0.0
+    for(k in 0 until len/2){val a=start+k;val b=a+len/2;val tr=cr*re[b]-ci*im[b];val ti=cr*im[b]+ci*re[b];re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti;val nr=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=nr}
+   };len=len shl 1
+  }
+  val bins=DoubleArray(fftSize/2+1){i->20*log10(max(1e-12,hypot(re[i],im[i])/(fftSize*0.25)))}
+  return SpectrumFrame(bins,frame.sampleRate.toDouble()/fftSize,frame.timestampMs,frame.source)
+ }
+}
+
+enum class RtaMode { BAR, LINE, AREA, SPECTROGRAM }
+enum class RtaStyle { PIXEL_LED, SMOOTH }
+
+private val cyan=Color(0xFF13BFF2)
+private val green=Color(0xFF34D87A)
+private val yellow=Color(0xFFF3E35B)
+private val orange=Color(0xFFFF9738)
+private val red=Color(0xFFF04445)
+private fun heat(db:Float, floor:Float):Color {
+ val t=((db-floor)/(0f-floor)).coerceIn(0f,1f)
+ val stops=listOf(cyan,green,yellow,orange,red)
+ val scaled=t*4
+ val index=scaled.toInt().coerceIn(0,3)
+ return androidx.compose.ui.graphics.lerp(stops[index],stops[index+1],scaled-index)
+}
+
+@Composable fun RtaDisplay(levels:List<Float>, history:List<List<Float>>, mode:RtaMode, floorDb:Float, style:RtaStyle, modifier:Modifier=Modifier, peakHoldSetting:String="Off", decaySetting:String="40 dB/sec") {
+ val decayRate=decaySetting.substringBefore(" ").toFloatOrNull() ?: 40f
+ var displayLevels by remember { mutableStateOf(List(31) { -120f }) }
+ var peakLevels by remember { mutableStateOf(List(31) { -120f }) }
+ var peakTimes by remember { mutableStateOf(List(31) { 0L }) }
+ var lastUpdate by remember { mutableLongStateOf(0L) }
+ LaunchedEffect(levels,peakHoldSetting,decaySetting) {
+  val now=android.os.SystemClock.elapsedRealtime()
+  val dt=if(lastUpdate==0L) 0f else ((now-lastUpdate).coerceIn(0L,1000L))/1000f
+  lastUpdate=now
+  val next=List(31) { i ->
+   val input=levels.getOrElse(i) { -120f }
+   if(dt==0f) input else max(input,displayLevels[i]-decayRate*dt)
+  }
+  displayLevels=next
+  val holdMs=when(peakHoldSetting) {"1 sec"->1000L;"3 sec"->3000L;"Inf."->Long.MAX_VALUE;else->0L}
+  val updatedTimes=peakTimes.toMutableList()
+  val updatedPeaks=peakLevels.toMutableList()
+  for(i in 0 until 31) {
+   val current=next[i]
+   if(current>=updatedPeaks[i] || now-updatedTimes[i]>=holdMs) {
+    updatedPeaks[i]=current
+    updatedTimes[i]=now
+   }
+  }
+  peakLevels=updatedPeaks
+  peakTimes=updatedTimes
+ }
+ Canvas(modifier.background(Color(0xFF151B21),RoundedCornerShape(8.dp))) {
+  val count=31; val dx=size.width/count; val height=size.height
+  for(i in 0..4) {
+   val y=i*height/4
+   drawLine(Color(0xFF34404A),Offset(0f,y),Offset(size.width,y),1f)
+  }
+  fun y(db:Float)=height*(1f-((db-floorDb)/(0f-floorDb)).coerceIn(0f,1f))
+  val led = style == RtaStyle.PIXEL_LED
+  val ledRows = 24
+  val cellHeight = height / ledRows
+  fun drawLedColumn(index:Int, level:Float, alpha:Float=1f) {
+   val fraction=((level-floorDb)/(-floorDb)).coerceIn(0f,1f)
+   for(j in 0 until ledRows) {
+    val t=(j+.5f)/ledRows
+    if(t <= fraction) {
+     drawRect(heat(floorDb+t*(-floorDb),floorDb).copy(alpha=alpha),
+      Offset(index*dx+dx*.12f,height-(j+1)*cellHeight+1.5f),
+      androidx.compose.ui.geometry.Size(dx*.76f,(cellHeight-3f).coerceAtLeast(1f)))
+    }
+   }
+  }
+  when(mode) {
+   RtaMode.BAR -> for(i in 0 until min(count,displayLevels.size)) {
+    if(led) drawLedColumn(i,displayLevels[i]) else {
+     val yy=y(displayLevels[i]); val barHeight=(height-yy).coerceAtLeast(0f)
+     val steps=48
+     for(j in 0 until steps) {
+      val top=yy+barHeight*j/steps
+      val bottom=yy+barHeight*(j+1)/steps
+      val db=floorDb+(1f-top/height)*(-floorDb)
+      drawRect(heat(db,floorDb),Offset(i*dx+dx*.12f,top),
+       androidx.compose.ui.geometry.Size(dx*.76f,bottom-top+1f))
+     }
+    }
+   }
+   RtaMode.LINE, RtaMode.AREA -> {
+    val points=displayLevels.take(count).mapIndexed { i,v -> Offset((i+.5f)*dx,y(v)) }
+    if(mode==RtaMode.AREA) {
+     if(led) for(i in 0 until min(count,levels.size)) drawLedColumn(i,displayLevels[i],.7f)
+     else for(i in points.indices) {
+      val p=points[i]; val steps=48
+      for(j in 0 until steps) {
+       val top=p.y+(height-p.y)*j/steps
+       val bottom=p.y+(height-p.y)*(j+1)/steps
+       val db=floorDb+(1f-top/height)*(-floorDb)
+       drawRect(heat(db,floorDb).copy(alpha=.55f),Offset(i*dx,top),
+        androidx.compose.ui.geometry.Size(dx+1f,bottom-top+1f))
+      }
+     }
+    }
+    if(led) {
+     // Discrete pixel points rather than a continuous line.
+     for(i in points.indices) {
+      val p=points[i]
+      val snapped=(p.y/cellHeight).toInt().coerceIn(0,ledRows-1)*cellHeight
+      drawRect(heat(displayLevels[i],floorDb),Offset(p.x-dx*.28f,snapped+1.5f),
+       androidx.compose.ui.geometry.Size(dx*.56f,(cellHeight-3f).coerceAtLeast(1f)))
+     }
+    } else for(i in 1 until points.size) {
+     val a=points[i-1]; val b=points[i]
+     for(j in 0 until 12) {
+      val t=j/12f; val u=(j+1)/12f
+      val p=Offset(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)
+      val q=Offset(a.x+(b.x-a.x)*u,a.y+(b.y-a.y)*u)
+      val db=floorDb+(1f-((p.y+q.y)/2)/height)*(-floorDb)
+      drawLine(heat(db,floorDb),p,q,3f)
+     }
+    }
+   }
+   RtaMode.SPECTROGRAM -> {
+    val rows=history.size.coerceAtLeast(1)
+    history.forEachIndexed { row, frame ->
+     frame.take(count).forEachIndexed { i,db ->
+      val gap=if(led) 1.5f else 0f
+      drawRect(heat(db,floorDb),Offset(i*dx+gap,row*height/rows+gap),
+       androidx.compose.ui.geometry.Size((dx-gap*2+1).coerceAtLeast(1f),
+        (height/rows-gap*2+1).coerceAtLeast(1f)))
+     }
+    }
+   }
+  }
+  if(peakHoldSetting!="Off" && mode!=RtaMode.SPECTROGRAM) {
+   for(i in 0 until min(count,peakLevels.size)) {
+    val yy=y(peakLevels[i])
+    drawLine(Color(0xFFFFC46A),Offset(i*dx+dx*.24f,yy),Offset(i*dx+dx*.76f,yy),2f)
+   }
+  }
+
+ }
+}
+
+
+private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,630,800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000)
+@Composable private fun RtaMonitor(modifier:Modifier) {
+ val context=LocalContext.current
+ var micGranted by remember { mutableStateOf(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED) }
+ val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){micGranted=it}
+ var mixer by remember { mutableStateOf(true) }
+ var ip by remember { mutableStateOf("192.168.0.100") }
+ var activeIp by remember { mutableStateOf(ip) }
+ var mode by remember { mutableStateOf(RtaMode.BAR) }
+ var style by remember { mutableStateOf(RtaStyle.SMOOTH) }
+ var floor by remember { mutableFloatStateOf(-80f) }
+ var frozen by remember { mutableStateOf(false) }
+ var seconds by remember { mutableIntStateOf(30) }
+ var levels by remember { mutableStateOf(List(31){-120f}) }
+ var history by remember { mutableStateOf(emptyList<List<Float>>()) }
+ var status by remember { mutableStateOf("Connecting") }
+ val freezeNow by rememberUpdatedState(frozen)
+ val secondsNow by rememberUpdatedState(seconds)
+ LaunchedEffect(mixer,activeIp,micGranted) {
+  levels=List(31){-120f};history=emptyList();status="Connecting"
+  try {
+   withContext(Dispatchers.IO) {
+    suspend fun publish(values:List<Float>,label:String) { withContext(Dispatchers.Main) {
+     status=label
+     if(!freezeNow){levels=values;history=(history+listOf(values)).takeLast(secondsNow*10)}
+    } }
+    if(mixer) {
+     M32SpectrumProbe(activeIp).use { probe ->
+      var last=0L
+      while(isActive) {
+       val now=android.os.SystemClock.elapsedRealtime()
+       if(now-last>=1000){probe.subscribe();last=now}
+       val bins=probe.read()
+       if(bins!=null) {
+        val values=bandHz.map { hz ->
+         val index=(log10(hz/20.0)/3*99).roundToInt().coerceIn(0,99)
+         bins[index]
+        }
+        publish(values,"M32 "+probe.sourceLabel+" · approximate bands")
+        delay(100)
+       } else withContext(Dispatchers.Main){status="M32 "+probe.sourceLabel+" · waiting for RTA"}
+      }
+     }
+    } else if(micGranted) {
+     val rate=48000
+     val n=8192
+     val rec=AudioRecord(MediaRecorder.AudioSource.MIC,rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(n*2,AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)))
+     try {
+      rec.startRecording()
+      val pcm=ShortArray(n);val fft=RtaAudioPipeline(n)
+      while(isActive) {
+       val count=rec.read(pcm,0,n)
+       if(count!=n){delay(50);continue}
+       val frame=fft.process(AudioFrame(pcm,rate,System.currentTimeMillis(),CaptureKind.ANDROID_MIC))?:continue
+       val values=bandHz.map { hz ->
+        val lo=ceil(hz/1.122/frame.binHz).toInt().coerceIn(1,frame.binsDbfs.lastIndex)
+        val hi=kotlin.math.floor(hz*1.122/frame.binHz).toInt().coerceIn(lo,frame.binsDbfs.lastIndex)
+        (lo..hi).maxOf{frame.binsDbfs[it]}.toFloat().coerceIn(-120f,0f)
+       }
+       publish(values,"MIC · dBFS")
+      }
+     } finally {runCatching{rec.stop()};rec.release()}
+    } else withContext(Dispatchers.Main){status="Microphone permission required"}
+   }
+  } catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){status="RTA unavailable: "+(e.message?:"error")}
+ }
+ Column(modifier.background(Color(0xFF101923),RoundedCornerShape(12.dp)).padding(6.dp)) {
+  Row(verticalAlignment=Alignment.CenterVertically) {
+   TextButton(onClick={mixer=false;if(!micGranted)permission.launch(android.Manifest.permission.RECORD_AUDIO)}){Text(if(!mixer)"● MIC" else "MIC")}
+   TextButton(onClick={mixer=true}){Text(if(mixer)"● M32" else "M32")}
+   RtaMode.entries.forEach { m -> TextButton(onClick={mode=m}){Text(if(mode==m)"● "+m.name else m.name,fontSize=10.sp)} }
+   Spacer(Modifier.weight(1f))
+   TextButton(onClick={frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze")}
+   TextButton(onClick={history=emptyList()}){Text("Clear")}
+  }
+  RtaDisplay(levels,history,mode,floor,style,Modifier.fillMaxWidth().weight(1f),peakHoldSetting="1 sec")
+  Row(Modifier.fillMaxWidth()){bandHz.forEach { hz -> Text(if(hz>=1000)(hz/1000f).toString().removeSuffix(".0")+"k" else hz.toString(),Modifier.weight(1f),fontSize=7.sp,maxLines=1,textAlign=TextAlign.Center) }}
+  Row(verticalAlignment=Alignment.CenterVertically) {
+   Text(status,Modifier.weight(1f),fontSize=10.sp,maxLines=1)
+   TextButton(onClick={seconds=when(seconds){10->30;30->60;else->10}}){Text("History "+seconds+"s",fontSize=10.sp)}
+   TextButton(onClick={floor=if(floor<=-100f)-60f else floor-20f}){Text(floor.toInt().toString()+" dB",fontSize=10.sp)}
+   TextButton(onClick={style=if(style==RtaStyle.SMOOTH)RtaStyle.PIXEL_LED else RtaStyle.SMOOTH}){Text(style.name,fontSize=10.sp)}
   }
  }
 }
