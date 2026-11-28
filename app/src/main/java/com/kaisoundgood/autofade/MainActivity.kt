@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
     while(true) {
      val now = Calendar.getInstance()
      clock = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-     thaiDate = SimpleDateFormat("EEEE d MMMM yyyy", Locale("th","TH")).format(Date())
+     thaiDate = SimpleDateFormat("EEEE d MMMM yyyy", Locale.forLanguageTag("th-TH-u-ca-buddhist")).format(Date())
      volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
      exact = android.os.Build.VERSION.SDK_INT<31 || getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
      notifications = getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
@@ -105,51 +105,53 @@ class MainActivity : ComponentActivity() {
        TextButton(onClick={startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))}) { Text(if(adminReady) "ล็อกหน้าจอ ✓" else "อนุญาตล็อกหน้าจอ") }
        Button(enabled=(!lockAfter || adminReady),onClick={prefs.edit().putBoolean("setup_done",true).apply();setup=false}) { Text("เข้าสู่หน้าหลัก") }
       }
-     } else if(standby) {
-      Column(Modifier.fillMaxSize().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
-       Row(verticalAlignment=Alignment.CenterVertically) {
-        Text(clock.take(2),fontSize=120.sp,fontWeight=FontWeight.Black,color=Color(0xFFDF65B6))
-        Text(":",fontSize=90.sp,color=Color.Gray)
-        Text(clock.drop(3).take(2),fontSize=120.sp,fontWeight=FontWeight.Black,color=Color(0xFFA58AFF))
-        Text(":"+clock.takeLast(2),fontSize=64.sp,color=Color(0xFFDF65B6))
-       }
-       Text(thaiDate,fontSize=18.sp,color=Color.LightGray)
-       PlayingStrip(source,playing,fadeStatus=="FADING",pulse)
-       Text(if(armedAt>0L) "หยุดเพลงใน $countdown" else fadeStatus)
-       TextButton(onClick={standby=false}) { Text("กลับหน้าควบคุม") }
-      }
      } else {
-      BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp)) {
-      val clockSize=(maxWidth.value*0.105f).coerceIn(42f,110f)
-      Row(Modifier.fillMaxSize(), horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-       Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(3.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) { Text("KAI AUTO FADE",color=MaterialTheme.colorScheme.primary,fontSize=18.sp); TextButton(onClick={options=true}) { Text("ตั้งค่า") } }
-        Row(verticalAlignment=Alignment.CenterVertically) {
-         Text(clock.take(2),fontSize=clockSize.sp,fontWeight=FontWeight.Black,color=Color(0xFFDF65B6),letterSpacing=(-3).sp)
-         Text(":",fontSize=(clockSize*.7f).sp,fontWeight=FontWeight.Black,color=Color(0xFF999999))
-         Text(clock.drop(3).take(2),fontSize=64.sp,fontWeight=FontWeight.Black,color=Color(0xFFA58AFF),letterSpacing=(-3).sp)
-         Text(":"+clock.takeLast(2),fontSize=(clockSize*.38f).sp,fontWeight=FontWeight.Bold,color=Color(0xFFDF65B6))
+      BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
+       val clockSize=minOf(maxWidth.value*0.145f,maxHeight.value*0.28f).coerceAtLeast(24f)
+       val compact=maxHeight.value<420f
+       val space=if(compact) 4.dp else 12.dp
+       Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(space)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+         Text("KAI AUTO FADE",color=Color(0xFF36D6BC),fontWeight=FontWeight.Bold,fontSize=16.sp)
+         Spacer(Modifier.weight(1f))
+         TextButton(onClick={standby=!standby}) { Text(if(standby) "หน้าหลัก" else "StandBy") }
+         TextButton(onClick={options=true}) { Text("ตั้งค่า") }
         }
-        Text(thaiDate,fontSize=13.sp,color=Color.LightGray)
-        OutlinedButton(enabled=armedAt==0L,onClick={TimePickerDialog(this@MainActivity,{_,h,m -> hour=h;minute=m},hour,minute,true).show()}) { Text(String.format(Locale.US,"STOP AT  %02d:%02d",hour,minute)) }
-        Text(if(armedAt>0L) countdown else "--:--:--",fontSize=32.sp,color=Color(0xFFFFBB64))
-        Text(if(fadeStatus=="FADING") "FADING" else if(armedAt>0L) "TIMER ARMED" else fadeStatus)
-        if(lastResult.isNotBlank()) Text("ล่าสุด: "+lastResult,fontSize=11.sp,maxLines=2)
-        Button(onClick={ if(armedAt>0L) { startService(Intent(this@MainActivity,FadeService::class.java).setAction("CANCEL")); armedAt=0L; fadeStatus="CANCELLED" } else { testMode=false; arm(Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0); if(timeInMillis<=System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR,1) }.timeInMillis,false) } }) { Text(if(armedAt>0L) "CANCEL TIMER" else "ARM TIMER") }
+        Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+         Text(clock,fontSize=clockSize.sp,fontWeight=FontWeight.Black,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,color=Color(0xFFE08ACF),maxLines=1,softWrap=false)
+         Text(thaiDate,fontSize=if(compact) 14.sp else 20.sp,color=Color.LightGray)
+         if(standby) {
+          Text(if(armedAt>0L) "หยุดเพลงใน "+countdown else "ยังไม่ได้ตั้งเวลา",fontSize=24.sp,color=Color(0xFFFFBB64))
+          Text(if(playing) "PLAYING" else "NO ACTIVE AUDIO",color=if(playing) Color(0xFF36D6BC) else Color.Gray)
+         }
+        }
+        if(!standby) Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+         Column(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF14141D),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
+          Text("ตั้งเวลาหยุดเพลง",color=Color.LightGray,fontSize=14.sp)
+          Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+           OutlinedButton(enabled=armedAt==0L,onClick={TimePickerDialog(this@MainActivity,{_,h,m -> hour=h;minute=m},hour,minute,true).show()}) { Text(String.format(Locale.US,"%02d:%02d",hour,minute),fontSize=20.sp) }
+           Spacer(Modifier.weight(1f))
+           Text(if(armedAt>0L) countdown else "--:--:--",fontSize=22.sp,color=Color(0xFFFFBB64),fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
+          }
+          Text(if(fadeStatus=="FADING") "กำลังลดเสียง" else if(armedAt>0L) "ตั้งเวลาแล้ว" else "พร้อมตั้งเวลา",fontSize=13.sp)
+          Button(modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=if(armedAt>0L) Color(0xFF8D3950) else Color(0xFF36D6BC)),onClick={
+           if(armedAt>0L){startService(Intent(this@MainActivity,FadeService::class.java).setAction("CANCEL"));armedAt=0L;fadeStatus="CANCELLED"}
+           else arm(Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY,hour);set(Calendar.MINUTE,minute);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);if(timeInMillis<=System.currentTimeMillis())add(Calendar.DAY_OF_YEAR,1) }.timeInMillis,false)
+          }) { Text(if(armedAt>0L) "ยกเลิก Timer" else "เริ่มตั้งเวลา") }
+         }
+         Column(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF14141D),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
+          PlayingStrip(source,playing,fadeStatus=="FADING",pulse)
+          Text("ระดับเสียง  "+(volume/max*100).toInt()+"%",fontSize=14.sp)
+          Slider(enabled=fadeStatus!="FADING",value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
+          Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+           Text(if(lockAfter) "AUTO LOCK ON" else "AUTO LOCK OFF",fontSize=12.sp,color=Color(0xFFA58AFF))
+           Spacer(Modifier.weight(1f))
+           TextButton(enabled=armedAt==0L,onClick={arm(System.currentTimeMillis()+6000,true)}) { Text("Test Fade") }
+          }
+         }
+        }
+        Text(if(lastResult.isNotBlank()) "ล่าสุด: "+lastResult else "FADE 6s  •  "+if(repeatDaily) "REPEAT DAILY" else "ONE TIME",fontSize=12.sp,color=Color.Gray,maxLines=1)
        }
-       Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Text("MEDIA STATUS",color=MaterialTheme.colorScheme.primary)
-        Text(song,fontSize=20.sp,maxLines=2)
-        PlayingStrip(source,playing,fadeStatus=="FADING",pulse)
-        Text("DEVICE MEDIA VOLUME  ${(volume/max*100).toInt()}%")
-        Slider(enabled=fadeStatus!="FADING",value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
-        
-        Row { TextButton(onClick={standby=true}) { Text("StandBy") }; TextButton(onClick={if(armedAt==0L){testMode=true;arm(System.currentTimeMillis()+6000,true)}}) { Text("Test Fade") } }
-        Text(if(lockAfter) "AUTO LOCK • ON" else "AUTO LOCK • OFF",fontSize=12.sp,color=Color(0xFFA58AFF))
-        Text(if(repeatDaily) "REPEAT DAILY • ON" else "REPEAT DAILY • OFF",fontSize=12.sp,color=Color.LightGray)
-        Text("6s FADE • Background",fontSize=12.sp)
-       }
-      }
       }
      }
     }
