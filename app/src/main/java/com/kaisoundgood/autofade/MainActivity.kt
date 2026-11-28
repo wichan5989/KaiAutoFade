@@ -99,6 +99,12 @@ class MainActivity : ComponentActivity() {
    var lastResult by remember { mutableStateOf("") }
    var countdown by remember { mutableStateOf("--:--:--") }
    fun arm(at:Long,test:Boolean) { if(!test && lockAfter && !admin.isAdminActive(adminComponent)){setup=true;return}; startForegroundService(Intent(this@MainActivity,FadeService::class.java).putExtra("target",at).putExtra("test",test).putExtra("repeat",repeatDaily).putExtra("lock",lockAfter)); armedAt=at; fadeStatus="ARMED" }
+   fun mediaToggle() {
+    if(fadeStatus=="FADING" || armedAt>0L) return
+    val key=if(playing) android.view.KeyEvent.KEYCODE_MEDIA_PAUSE else android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+    audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,key))
+    audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,key))
+   }
    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat().coerceAtLeast(1f)
    fun shortcut(percent:Int) {
     if(armedAt>0L || fadeStatus=="FADING") return
@@ -242,7 +248,7 @@ class MainActivity : ComponentActivity() {
           TextButton(enabled=!shortcutActive,onClick={if(armedAt>0L){startService(Intent(this@MainActivity,FadeService::class.java).setAction("CANCEL"));armedAt=0L;fadeStatus="CANCELLED"}else arm(Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,hour);set(Calendar.MINUTE,minute);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);if(timeInMillis<=System.currentTimeMillis())add(Calendar.DAY_OF_YEAR,1)}.timeInMillis,false)}){Text(if(armedAt>0L)"ยกเลิก Timer" else "เริ่ม Timer")}
           Text(if(armedAt>0L)countdown else "--:--:--",color=Color(0xFFFFBB64),fontSize=14.sp)
           Spacer(Modifier.width(8.dp))
-          Text(if(playing)"PLAYING" else "IDLE",color=if(playing)Color(0xFF36D6BC) else Color.Gray,fontSize=11.sp)
+          TextButton(enabled=armedAt==0L && fadeStatus!="FADING",onClick={mediaToggle()}){Text(if(playing)"PAUSE" else "PLAY",color=if(playing)Color(0xFFFFBB64) else Color(0xFF36D6BC),fontSize=11.sp)}
           Slider(value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max,enabled=!shortcutActive&&fadeStatus!="FADING",modifier=Modifier.weight(1f))
           Text((volume/max*100).toInt().toString()+"%",fontSize=12.sp)
           TextButton(enabled=armedAt==0L,onClick={lockAfter=!lockAfter;if(lockAfter&&!adminReady)setup=true}){Text(if(lockAfter)"LOCK ON" else "LOCK OFF",fontSize=10.sp)}
@@ -264,7 +270,7 @@ class MainActivity : ComponentActivity() {
           }) { Text(if(armedAt>0L) "ยกเลิก Timer" else "เริ่มตั้งเวลา") }
          }
          Column(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF19283D),Color(0xFF080C16),Color(0xFF102035))),RoundedCornerShape(20.dp)).border(1.dp,Color(0xFF356A9B),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
-          PlayingStrip(source,playing,fadeStatus=="FADING" || shortcutActive,pulse)
+          Row(verticalAlignment=Alignment.CenterVertically){ Box(Modifier.weight(1f)){PlayingStrip(source,playing,fadeStatus=="FADING" || shortcutActive,pulse)}; TextButton(enabled=armedAt==0L && fadeStatus!="FADING",onClick={mediaToggle()}){Text(if(playing)"PAUSE" else "PLAY")} }
           Text("ระดับเสียง  "+(volume/max*100).toInt()+"%",fontSize=14.sp)
           Slider(enabled=fadeStatus!="FADING" && !shortcutActive,value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -605,7 +611,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
        val bins=probe.read()
        if(bins!=null) {
         lastData=android.os.SystemClock.elapsedRealtime()
-        if(lastData-lastDraw<33)continue
+        if(lastData-lastDraw<16)continue
         lastDraw=lastData
         val values=bandHz.map { hz ->
          val center=log10(hz/20.0)/3*99
