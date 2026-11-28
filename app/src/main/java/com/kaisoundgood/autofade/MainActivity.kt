@@ -11,6 +11,8 @@ import android.media.MediaRecorder
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
 import android.os.Bundle
 import android.content.ComponentName
 import android.content.Intent
@@ -185,7 +187,7 @@ class MainActivity : ComponentActivity() {
       }
      } else {
       BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
-       val clockSize=minOf(maxWidth.value*0.145f,maxHeight.value*0.28f).coerceAtLeast(24f)
+       val clockSize=minOf(maxWidth.value*0.145f,maxHeight.value*(if(rtaPage) .15f else .28f)).coerceAtLeast(24f)
        val compact=maxHeight.value<420f
        val space=if(compact) 4.dp else 12.dp
        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(space)) {
@@ -198,7 +200,7 @@ class MainActivity : ComponentActivity() {
          TextButton(onClick={standby=!standby}) { Text(if(standby) "หน้าหลัก" else "StandBy") }
          TextButton(onClick={options=true}) { Text("ตั้งค่า") }
         }
-        Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+        Column(Modifier.fillMaxWidth().then(if(rtaPage) Modifier.height((clockSize*1.35f+24f).dp) else Modifier.weight(1f)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
          val tint=when(clockStyle){0->Color(0xFF70E8FF);1->Color(0xFF36D6BC);2->Color.White;else->Color(0xFFE4F5FF)}
          Box(Modifier.fillMaxWidth().then(if(clockStyle==0) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF0D1522),Color.Black)),RoundedCornerShape(24.dp)).border(1.dp,Color(0xFF26384B),RoundedCornerShape(24.dp)) else Modifier).padding(4.dp),contentAlignment=Alignment.Center) {
           if(clockStyle==0) BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
@@ -234,8 +236,8 @@ class MainActivity : ComponentActivity() {
           }
          }
         }
-        if(!standby && rtaPage) RtaMonitor(Modifier.fillMaxWidth().weight(1.6f))
-        if(!standby) Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        if(!standby && rtaPage) { Text("Timer "+String.format(Locale.US,"%02d:%02d",hour,minute)+"  •  "+countdown+"  •  Volume "+(volume/max*100).toInt()+"%",fontSize=12.sp); RtaMonitor(Modifier.fillMaxWidth().weight(1f)) }
+        if(!standby && !rtaPage) Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
          Column(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF19283D),Color(0xFF080C16),Color(0xFF102035))),RoundedCornerShape(20.dp)).border(1.dp,Color(0xFF356A9B),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
           Text("ตั้งเวลาหยุดเพลง",color=Color.LightGray,fontSize=14.sp)
           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -453,7 +455,7 @@ private fun heat(db:Float, floor:Float):Color {
    RtaMode.BAR -> for(i in 0 until min(count,displayLevels.size)) {
     if(led) drawLedColumn(i,displayLevels[i]) else {
      val yy=y(displayLevels[i]); val barHeight=(height-yy).coerceAtLeast(0f)
-     val steps=48
+     val steps=12
      for(j in 0 until steps) {
       val top=yy+barHeight*j/steps
       val bottom=yy+barHeight*(j+1)/steps
@@ -529,6 +531,16 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var ip by remember { mutableStateOf("192.168.0.100") }
  var activeIp by remember { mutableStateOf(ip) }
  var mode by remember { mutableStateOf(RtaMode.BAR) }
+ var geq by remember { mutableStateOf(true) }
+ var offset by remember { mutableFloatStateOf(0f) }
+ var rack by remember { mutableIntStateOf(7) }
+ var bank by remember { mutableIntStateOf(0) }
+ var gains by remember { mutableStateOf<List<Float>?>(null) }
+ var pending by remember { mutableStateOf<Pair<Int,Float>?>(null) }
+ var confirmed by remember { mutableStateOf(false) }
+ val eqScope=rememberCoroutineScope()
+ LaunchedEffect(rack,bank,mixer){gains=null;confirmed=false;pending=null}
+ val modeNow by rememberUpdatedState(mode)
  var style by remember { mutableStateOf(RtaStyle.SMOOTH) }
  var floor by remember { mutableFloatStateOf(-80f) }
  var frozen by remember { mutableStateOf(false) }
@@ -544,7 +556,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    withContext(Dispatchers.IO) {
     suspend fun publish(values:List<Float>,label:String) { withContext(Dispatchers.Main) {
      status=label
-     if(!freezeNow){levels=values;history=(history+listOf(values)).takeLast(secondsNow*10)}
+     if(!freezeNow){levels=values;if(modeNow==RtaMode.SPECTROGRAM) history=(history+listOf(values)).takeLast(secondsNow*5)}
     } }
     if(mixer) {
      M32SpectrumProbe(activeIp).use { probe ->
@@ -559,7 +571,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
          bins[index]
         }
         publish(values,"M32 "+probe.sourceLabel+" · approximate bands")
-        delay(100)
+        delay(200)
        } else withContext(Dispatchers.Main){status="M32 "+probe.sourceLabel+" · waiting for RTA"}
       }
      }
@@ -579,7 +591,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
         val hi=kotlin.math.floor(hz*1.122/frame.binHz).toInt().coerceIn(lo,frame.binsDbfs.lastIndex)
         (lo..hi).maxOf{frame.binsDbfs[it]}.toFloat().coerceIn(-120f,0f)
        }
-       publish(values,"MIC · dBFS")
+       publish(values,"MIC · dBFS");delay(100)
       }
      } finally {runCatching{rec.stop()};rec.release()}
     } else withContext(Dispatchers.Main){status="Microphone permission required"}
@@ -590,12 +602,24 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   Row(verticalAlignment=Alignment.CenterVertically) {
    TextButton(onClick={mixer=false;if(!micGranted)permission.launch(android.Manifest.permission.RECORD_AUDIO)}){Text(if(!mixer)"● MIC" else "MIC")}
    TextButton(onClick={mixer=true}){Text(if(mixer)"● M32" else "M32")}
-   RtaMode.entries.forEach { m -> TextButton(onClick={mode=m}){Text(if(mode==m)"● "+m.name else m.name,fontSize=10.sp)} }
+   TextButton(onClick={geq=true}){Text("GEQ")}
+   RtaMode.entries.forEach { m -> TextButton(onClick={mode=m;geq=false}){Text(if(mode==m)"● "+m.name else m.name,fontSize=10.sp)} }
    Spacer(Modifier.weight(1f))
    TextButton(onClick={frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze")}
    TextButton(onClick={history=emptyList()}){Text("Clear")}
   }
-  RtaDisplay(levels,history,mode,floor,style,Modifier.fillMaxWidth().weight(1f),peakHoldSetting="1 sec")
+  if(geq) {
+   Row(verticalAlignment=Alignment.CenterVertically) {
+    TextButton(onClick={rack=if(rack==8)1 else rack+1}){Text("Rack "+rack)}
+    TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A / Stereo" else "B")}
+    TextButton(onClick={val r=rack;val b=bank;eqScope.launch { gains=null;confirmed=false; val v=withContext(Dispatchers.IO){runCatching{readGeq(r,b)}.getOrNull()};if(r==rack&&b==bank)gains=v }}){Text("Sync")}
+    TextButton(enabled=gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "Unlock GEQ")}
+    TextButton(onClick={offset=if(offset>=30f)-10f else offset+5f}){Text("RTA Gain "+offset.toInt()+" dB")}
+   }
+   val g=gains
+   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,Modifier.fillMaxWidth().weight(1f),confirmed&&g!=null&&mixer){i,v->pending=i to v}
+   pending?.let { (i,v) -> AlertDialog(onDismissRequest={pending=null},title={Text("Rack "+rack+" · "+bandHz[i]+" Hz")},text={Text("Set "+v+" dB?")},confirmButton={TextButton(onClick={pending=null;val r=rack;val b=bank;eqScope.launch {val result=withContext(Dispatchers.IO){runCatching{writeGeq(r,b,i,v);readGeq(r,b)}.getOrNull()};if(r==rack&&b==bank){gains=result;confirmed=false}}}){Text("Apply")}},dismissButton={TextButton(onClick={pending=null}){Text("Cancel")}}) }
+  } else RtaDisplay(levels.map{it+offset},history,mode,floor,style,Modifier.fillMaxWidth().weight(1f),peakHoldSetting="1 sec")
   Row(Modifier.fillMaxWidth()){bandHz.forEach { hz -> Text(if(hz>=1000)(hz/1000f).toString().removeSuffix(".0")+"k" else hz.toString(),Modifier.weight(1f),fontSize=7.sp,maxLines=1,textAlign=TextAlign.Center) }}
   Row(verticalAlignment=Alignment.CenterVertically) {
    Text(status,Modifier.weight(1f),fontSize=10.sp,maxLines=1)
@@ -603,5 +627,45 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    TextButton(onClick={floor=if(floor<=-100f)-60f else floor-20f}){Text(floor.toInt().toString()+" dB",fontSize=10.sp)}
    TextButton(onClick={style=if(style==RtaStyle.SMOOTH)RtaStyle.PIXEL_LED else RtaStyle.SMOOTH}){Text(style.name,fontSize=10.sp)}
   }
+ }
+}
+
+private fun geqPacket(path:String,value:Float?=null):ByteArray {
+ fun str(x:String):ByteArray {val b=(x+"\u0000").toByteArray();return b+ByteArray((4-b.size%4)%4)}
+ return str(path)+(if(value==null) byteArrayOf() else str(",f")+ByteBuffer.allocate(4).putFloat(value).array())
+}
+private fun geqPath(r:Int,b:Int,i:Int)=String.format(Locale.US,"/fx/%d/par/%02d",r,b*32+i+1)
+private fun geqSend(socket:DatagramSocket,path:String,value:Float?=null){val bytes=geqPacket(path,value);socket.send(DatagramPacket(bytes,bytes.size))}
+private fun geqReply(socket:DatagramSocket,path:String):Pair<String,ByteBuffer>{
+ val deadline=System.currentTimeMillis()+1000
+ while(System.currentTimeMillis()<deadline){
+ val p=DatagramPacket(ByteArray(4096),4096);socket.receive(p)
+ val buf=ByteBuffer.wrap(p.data,0,p.length)
+ fun str():String{val start=buf.position();while(buf.hasRemaining()&&buf.get()!=0.toByte()){};val end=buf.position()-1;buf.position((buf.position()+3) and -4);return String(p.data,start,end-start)}
+ val a=str();val t=str();if(a==path)return t to buf
+ };error("No response")
+}
+private fun geqCheck(socket:DatagramSocket,r:Int,b:Int) {
+ val path="/fx/"+r+"/type";geqSend(socket,path);val (tag,buf)=geqReply(socket,path)
+ require(tag==",s"){"GEQ algorithm not verified"}
+ val name=ByteArray(buf.remaining());buf.get(name);val type=String(name).substringBefore('\u0000')
+ require(type in listOf("GEQ2","TEQ2","GEQ","TEQ") && (b==0||type.endsWith("2"))){"Not a compatible GEQ"}
+}
+private fun readGeq(r:Int,b:Int):List<Float> = DatagramSocket().use { socket ->
+ socket.connect(InetAddress.getByName("192.168.0.100"),10023);socket.soTimeout=350;geqCheck(socket,r,b)
+ List(31){i->val p=geqPath(r,b,i);geqSend(socket,p);val(t,buf)=geqReply(socket,p);require(t==",f");val f=buf.float;require(f in 0f..1f);f*30f-15f}
+}
+private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
+ socket.connect(InetAddress.getByName("192.168.0.100"),10023);socket.soTimeout=350;geqCheck(socket,r,b);geqSend(socket,geqPath(r,b,i),(v.coerceIn(-15f,15f)+15f)/30f)
+}}
+@Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,modifier:Modifier,enabled:Boolean,onSet:(Int,Float)->Unit){
+ val callback by rememberUpdatedState(onSet)
+ Canvas(modifier.background(Color(0xFF15171A)).pointerInput(enabled){if(enabled){var band=0;var v=0f;detectDragGestures(onDragStart={p->band=(p.x/size.width*31).toInt().coerceIn(0,30);v=(15f-30f*p.y/size.height).coerceIn(-15f,15f)},onDragEnd={callback(band,(v*2).roundToInt()/2f)}){change,_->v=(15f-30f*change.position.y/size.height).coerceIn(-15f,15f);change.consume()}}}){
+ val dx=size.width/31;val h=size.height
+ val path=Path();path.moveTo(0f,h)
+ levels.forEachIndexed{i,db->path.lineTo((i+.5f)*dx,h*(1-((db-floor)/(-floor)).coerceIn(0f,1f)))}
+ path.lineTo(size.width,h);path.close();drawPath(path,Color(0xFF66696D))
+ for(j in 0..6){val y=h*j/6;drawLine(Color.Gray.copy(alpha=.35f),Offset(0f,y),Offset(size.width,y))}
+ gains.forEachIndexed{i,g->val x=(i+.5f)*dx;val y=h*(15f-g)/30f;drawLine(Color(0xFF090A0B),Offset(x,0f),Offset(x,h),3f);drawRect(Brush.verticalGradient(listOf(Color.LightGray,Color.DarkGray,Color.LightGray),startY=y-8.dp.toPx(),endY=y+8.dp.toPx()),Offset(x-dx*.28f,y-8.dp.toPx()),Size(dx*.56f,16.dp.toPx()))}
  }
 }
