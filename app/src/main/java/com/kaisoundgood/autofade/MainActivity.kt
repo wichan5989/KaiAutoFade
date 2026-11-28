@@ -552,6 +552,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var rack by remember { mutableIntStateOf(7) }
  var bank by remember { mutableIntStateOf(0) }
  var gains by remember { mutableStateOf<List<Float>?>(null) }
+ var eqStatus by remember { mutableStateOf("GEQ: Sync required") }
  var pending by remember { mutableStateOf<Pair<Int,Float>?>(null) }
  var confirmed by remember { mutableStateOf(false) }
  val eqScope=rememberCoroutineScope()
@@ -628,6 +629,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    TextButton(onClick={settingsOpen=true}){Text("⚙ Settings")}
    Text(if(geq)"Rack "+rack+" "+if(bank==0)"A" else "B" else mode.name,fontSize=12.sp)
    Spacer(Modifier.weight(1f))
+   Text(eqStatus,fontSize=10.sp,maxLines=1)
    Text(status,fontSize=10.sp,maxLines=1)
    TextButton(onClick={frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze")}
   }
@@ -645,9 +647,10 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     Row { listOf(1000,1500,2000).forEach { ms->TextButton(onClick={averaging=ms}){Text((if(averaging==ms)"● " else "")+(ms/1000f)+" sec")} } }
     Text("Style")
     Row { RtaMode.entries.forEach { m->TextButton(onClick={mode=m;geq=true}){Text((if(mode==m)"● " else "")+m.name,fontSize=10.sp)} } }
+    Text(eqStatus)
     Text("GEQ")
     Row { TextButton(onClick={geq=true}){Text("31 Band GEQ")};TextButton(onClick={rack=if(rack==8)1 else rack+1}){Text("Rack "+rack)};TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A" else "B")} }
-    Row { TextButton(onClick={val r=rack;val b=bank;eqScope.launch { gains=null;confirmed=false; val v=withContext(Dispatchers.IO){runCatching{readGeq(r,b)}.getOrNull()};if(r==rack&&b==bank)gains=v }}){Text("Sync")}
+    Row { TextButton(onClick={val r=rack;val b=bank;eqScope.launch { gains=null;confirmed=false; val v=withContext(Dispatchers.IO){runCatching{readGeq(r,b)}};if(r==rack&&b==bank){gains=v.getOrNull();eqStatus=if(v.isSuccess)"GEQ synced" else "Sync: "+v.exceptionOrNull()?.message} }}){Text("Sync")}
      TextButton(enabled=gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "Unlock GEQ")}
     }
     Text("Range "+floor.toInt()+" dB")
@@ -657,7 +660,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   },confirmButton={TextButton(onClick={settingsOpen=false}){Text("Done")}})
   if(geq) {
    val g=gains
-   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,Modifier.fillMaxWidth().weight(1f),confirmed&&g!=null&&mixer){i,v-> val r=rack;val b=bank;confirmed=false;eqScope.launch { val result=withContext(Dispatchers.IO){runCatching{writeGeq(r,b,i,v);readGeq(r,b)}.getOrNull()};if(r==rack&&b==bank){gains=result;confirmed=result!=null&&mixer} } }
+   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,Modifier.fillMaxWidth().weight(1f),confirmed&&g!=null&&mixer){i,v-> val r=rack;val b=bank;confirmed=false;eqScope.launch { val result=withContext(Dispatchers.IO){runCatching{writeGeq(r,b,i,v);readGeq(r,b)}};if(r==rack&&b==bank){gains=result.getOrNull();confirmed=result.isSuccess&&mixer;eqStatus=if(result.isSuccess)"GEQ readback "+(gains?.get(i)?:0f)+" dB" else "Write: "+result.exceptionOrNull()?.message} } }
    pending?.let { (i,v) -> AlertDialog(onDismissRequest={pending=null},title={Text("Rack "+rack+" · "+bandHz[i]+" Hz")},text={Text("Set "+v+" dB?")},confirmButton={TextButton(onClick={pending=null;val r=rack;val b=bank;eqScope.launch {val result=withContext(Dispatchers.IO){runCatching{writeGeq(r,b,i,v);readGeq(r,b)}.getOrNull()};if(r==rack&&b==bank){gains=result;confirmed=false}}}){Text("Apply")}},dismissButton={TextButton(onClick={pending=null}){Text("Cancel")}}) }
   } else RtaDisplay(levels.map{it+offset},history,mode,floor,style,Modifier.fillMaxWidth().weight(1f),peakHoldSetting="1 sec")
   Row(Modifier.fillMaxWidth()){bandHz.forEach { hz -> Text(if(hz>=1000)(hz/1000f).toString().removeSuffix(".0")+"k" else hz.toString(),Modifier.weight(1f),fontSize=7.sp,maxLines=1,textAlign=TextAlign.Center) }}
@@ -682,8 +685,11 @@ private fun geqReply(socket:DatagramSocket,path:String):Pair<String,ByteBuffer>{
 }
 private fun geqCheck(socket:DatagramSocket,r:Int,b:Int) {
  val path="/fx/"+r+"/type";geqSend(socket,path);val (tag,buf)=geqReply(socket,path)
- require(tag==",s"){"GEQ algorithm not verified"}
- val name=ByteArray(buf.remaining());buf.get(name);val type=String(name).substringBefore('\u0000')
+ val type=when(tag){
+ ",i"->{val id=buf.int-(if(r<=4)28 else 0);listOf("GEQ2","GEQ","TEQ2","TEQ").getOrNull(id)?:error("Unsupported FX type "+id)}
+ ",s"->{val name=ByteArray(buf.remaining());buf.get(name);String(name).substringBefore('\u0000')}
+ else->error("Unsupported FX reply "+tag)
+ }
  require(type in listOf("GEQ2","TEQ2","GEQ","TEQ") && (b==0||type.endsWith("2"))){"Not a compatible GEQ"}
 }
 private fun readGeq(r:Int,b:Int):List<Float> = DatagramSocket().use { socket ->
