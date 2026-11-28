@@ -59,7 +59,18 @@ import java.util.Date
 import java.util.Calendar
 import java.util.Locale
 
+class MediaAccessService : android.service.notification.NotificationListenerService()
+
 class MainActivity : ComponentActivity() {
+ private fun mediaController(): android.media.session.MediaController? {
+  val manager=getSystemService(android.media.session.MediaSessionManager::class.java)
+  val sessions=runCatching { manager.getActiveSessions(ComponentName(this,MediaAccessService::class.java)) }.getOrDefault(emptyList())
+  return sessions.firstOrNull { it.playbackState?.state==android.media.session.PlaybackState.STATE_PLAYING }
+   ?: sessions.firstOrNull { it.packageName in listOf("com.google.android.youtube","com.google.android.apps.youtube.music") }
+   ?: sessions.firstOrNull()
+ }
+ private fun mediaAccess():Boolean = android.provider.Settings.Secure.getString(contentResolver,"enabled_notification_listeners")?.split(":")?.any { ComponentName.unflattenFromString(it)?.packageName==packageName }==true
+
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
   window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -100,10 +111,13 @@ class MainActivity : ComponentActivity() {
    var countdown by remember { mutableStateOf("--:--:--") }
    fun arm(at:Long,test:Boolean) { if(!test && lockAfter && !admin.isAdminActive(adminComponent)){setup=true;return}; startForegroundService(Intent(this@MainActivity,FadeService::class.java).putExtra("target",at).putExtra("test",test).putExtra("repeat",repeatDaily).putExtra("lock",lockAfter)); armedAt=at; fadeStatus="ARMED" }
    fun mediaToggle() {
-    if(fadeStatus=="FADING" || armedAt>0L) return
-    val key=if(playing) android.view.KeyEvent.KEYCODE_MEDIA_PAUSE else android.view.KeyEvent.KEYCODE_MEDIA_PLAY
-    audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,key))
-    audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,key))
+    if(fadeStatus=="FADING") return
+    if(!mediaAccess()){startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));return}
+    val controller=mediaController()
+    if(controller==null){android.widget.Toast.makeText(this@MainActivity,"เปิดเพลงหรือวิดีโอใน YouTube ก่อน",android.widget.Toast.LENGTH_SHORT).show();return}
+    val state=controller.playbackState?.state
+    if(state==android.media.session.PlaybackState.STATE_PLAYING || state==android.media.session.PlaybackState.STATE_BUFFERING) controller.transportControls.pause()
+    else controller.transportControls.play()
    }
    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat().coerceAtLeast(1f)
    fun shortcut(percent:Int) {
@@ -135,9 +149,15 @@ class MainActivity : ComponentActivity() {
      exact = android.os.Build.VERSION.SDK_INT<31 || getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
      notifications = getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
      adminReady = admin.isAdminActive(adminComponent)
-     playing = audio.isMusicActive
-     song = "สถานะเสียงของเครื่อง"
-     source = "MEDIA AUDIO"
+     val controller=mediaController()
+     playing = controller?.playbackState?.state==android.media.session.PlaybackState.STATE_PLAYING || (controller==null && audio.isMusicActive)
+     song = controller?.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) ?: ""
+     source = when(controller?.packageName) {
+      "com.google.android.youtube" -> "YouTube"
+      "com.google.android.apps.youtube.music" -> "YouTube Music"
+      null -> if(mediaAccess()) "NO MEDIA SESSION" else "ENABLE MEDIA ACCESS"
+      else -> controller.packageName
+     }
      val target = (now.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0); if(timeInMillis <= now.timeInMillis) add(Calendar.DAY_OF_YEAR,1) }
      lastResult=prefs.getString("last_result","") ?: ""
      armedAt=prefs.getLong("active_target",0L)
@@ -149,6 +169,7 @@ class MainActivity : ComponentActivity() {
    }
    MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFF36D6BC), background=Color.Black, surface=Color(0xFF121C29))) {
     if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
+        TextButton(onClick={startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}) { Text("อนุญาตควบคุมเพลง (Notification Access)") }
         Text("รูปแบบนาฬิกา")
         listOf("Modern Bold","Digital LED","Minimal","Flip style").forEachIndexed { i,name ->
          Row(verticalAlignment=Alignment.CenterVertically) {
@@ -253,8 +274,8 @@ class MainActivity : ComponentActivity() {
           Row(Modifier.background(if(playing) Color(0xFF123D32) else Color(0xFF252A33),RoundedCornerShape(8.dp)).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
            Box(Modifier.size(9.dp).background(if(playing && pulse) Color(0xFF36D6BC) else Color.DarkGray,RoundedCornerShape(50)))
            Spacer(Modifier.width(5.dp))
-           Text(if(playing)"PLAYING" else "NO AUDIO",color=if(playing)Color(0xFF36D6BC) else Color.LightGray,fontSize=11.sp,fontWeight=FontWeight.Bold)
-           TextButton(enabled=armedAt==0L && fadeStatus!="FADING",onClick={mediaToggle()}){Text(if(playing)"Ⅱ PAUSE" else "▶ PLAY",color=if(playing)Color(0xFFFFBB64) else Color(0xFF36D6BC),fontWeight=FontWeight.Bold)}
+           Text(source+" · "+if(playing)"PLAYING" else "PAUSED / IDLE",color=if(playing)Color(0xFF36D6BC) else Color.LightGray,fontSize=11.sp,fontWeight=FontWeight.Bold)
+           TextButton(enabled=fadeStatus!="FADING",onClick={mediaToggle()}){Text(if(playing)"Ⅱ PAUSE" else "▶ PLAY",color=if(playing)Color(0xFFFFBB64) else Color(0xFF36D6BC),fontWeight=FontWeight.Bold)}
           }
           Slider(value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max,enabled=!shortcutActive&&fadeStatus!="FADING",modifier=Modifier.weight(1f))
           Text((volume/max*100).toInt().toString()+"%",fontSize=12.sp)
@@ -277,7 +298,7 @@ class MainActivity : ComponentActivity() {
           }) { Text(if(armedAt>0L) "ยกเลิก Timer" else "เริ่มตั้งเวลา") }
          }
          Column(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF19283D),Color(0xFF080C16),Color(0xFF102035))),RoundedCornerShape(20.dp)).border(1.dp,Color(0xFF356A9B),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
-          Row(verticalAlignment=Alignment.CenterVertically){ Box(Modifier.weight(1f)){PlayingStrip(source,playing,fadeStatus=="FADING" || shortcutActive,pulse)}; TextButton(enabled=armedAt==0L && fadeStatus!="FADING",onClick={mediaToggle()}){Text(if(playing)"PAUSE" else "PLAY")} }
+          Row(verticalAlignment=Alignment.CenterVertically){ Box(Modifier.weight(1f)){PlayingStrip(source,playing,fadeStatus=="FADING" || shortcutActive,pulse)}; TextButton(enabled=fadeStatus!="FADING",onClick={mediaToggle()}){Text(if(playing)"PAUSE" else "PLAY")} }
           Text("ระดับเสียง  "+(volume/max*100).toInt()+"%",fontSize=14.sp)
           Slider(enabled=fadeStatus!="FADING" && !shortcutActive,value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
