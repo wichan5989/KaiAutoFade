@@ -129,7 +129,7 @@ class MainActivity : ComponentActivity() {
    MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFF36D6BC), background=Color.Black, surface=Color(0xFF121C29))) {
     if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
         Text("รูปแบบนาฬิกา")
-        listOf("Neon","Digital","Minimal","Flip style").forEachIndexed { i,name ->
+        listOf("Modern Bold","Digital LED","Minimal","Flip style").forEachIndexed { i,name ->
          Row(verticalAlignment=Alignment.CenterVertically) {
           RadioButton(selected=clockStyle==i,onClick={clockStyle=i;prefs.edit().putInt("clock_style",i).apply()})
           Text(name)
@@ -186,8 +186,12 @@ class MainActivity : ComponentActivity() {
         }
         Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
          val tint=when(clockStyle){0->Color(0xFF70E8FF);1->Color(0xFF36D6BC);2->Color.White;else->Color(0xFFE4F5FF)}
-         Box(Modifier.fillMaxWidth().then(if(clockStyle==0) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF102039),Color.Black,Color(0xFF100A23))),RoundedCornerShape(32.dp)).border(3.dp,Brush.horizontalGradient(listOf(Color.Cyan,Color(0xFF255BFF),Color(0xFFB946FF))),RoundedCornerShape(32.dp)) else Modifier).padding(4.dp),contentAlignment=Alignment.Center) {
-          if(clockStyle==0 || clockStyle==1) NeonClock(clock,Modifier.fillMaxWidth().height((clockSize*.86f).dp),clockStyle==0)
+         Box(Modifier.fillMaxWidth().then(if(clockStyle==0) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF0D1522),Color.Black)),RoundedCornerShape(24.dp)).border(1.dp,Color(0xFF26384B),RoundedCornerShape(24.dp)) else Modifier).padding(4.dp),contentAlignment=Alignment.Center) {
+          if(clockStyle==0) BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
+           val density=androidx.compose.ui.platform.LocalDensity.current
+           val fs=with(density) { minOf(maxWidth.value*.183f,clockSize*1.05f).dp.toSp() }
+           Text(clock,style=TextStyle(fontFamily=androidx.compose.ui.text.font.FontFamily.SansSerif,fontWeight=FontWeight.Black,fontSize=fs,letterSpacing=(-1).sp,fontFeatureSettings="tnum",color=Color(0xFFF4F8FF)),maxLines=1,softWrap=false)
+          } else if(clockStyle==1) NeonClock(clock,Modifier.fillMaxWidth().height((clockSize*.86f).dp),false)
           else if(clockStyle==3) Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically) {
            clock.split(":").forEachIndexed { i,part ->
             if(i>0) Text(":",fontSize=(clockSize*.75f).sp,color=tint)
