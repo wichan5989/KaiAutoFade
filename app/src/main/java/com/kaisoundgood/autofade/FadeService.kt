@@ -59,6 +59,7 @@ class FadeService : Service() {
    val media=getSystemService(MediaSessionManager::class.java)
    val controllers=runCatching { media.getActiveSessions(ComponentName(this@FadeService,MediaAccess::class.java)).filter { it.playbackState?.state==PlaybackState.STATE_PLAYING } }.getOrNull()
    controllers?.forEach { runCatching { it.transportControls.pause() } }
+   if(controllers==null) runCatching { audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)); audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)) }
    original=null
    handler.postDelayed({ finishFade(controllers) },1000)
   }
