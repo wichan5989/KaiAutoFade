@@ -58,12 +58,14 @@ class FadeService : Service() {
    val media=getSystemService(MediaSessionManager::class.java)
    runCatching { media.getActiveSessions(ComponentName(this@FadeService,MediaAccess::class.java)).filter { it.playbackState?.state==PlaybackState.STATE_PLAYING }.forEach { it.transportControls.pause() } }
    original=null
-   if(lock&&!test) runCatching { getSystemService(DevicePolicyManager::class.java).lockNow() }
+   var result="STOP REQUESTED"
+   if(lock&&!test) { val admin=getSystemService(DevicePolicyManager::class.java); result=if(admin.isAdminActive(ComponentName(this@FadeService,FadeAdmin::class.java)) && runCatching { admin.lockNow() }.isSuccess) "LOCK REQUESTED" else "LOCK FAILED: DEVICE ADMIN REQUIRED" }
+   prefs.edit().putString("last_result",result).apply()
    if(repeat&&!test){
     target=Calendar.getInstance().apply { timeInMillis=target;add(Calendar.DAY_OF_YEAR,1) }.timeInMillis
     wake?.let { if(it.isHeld)it.release() }
     save("ARMED");waitForTarget()
-   }else{target=0;save("STOP REQUESTED");stopSelf()}
+   }else{target=0;save(result);stopSelf()}
   }
  }
  private fun cancel(){TimerAlarm.cancel(this);handler.removeCallbacksAndMessages(null);original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };original=null;target=0;save("CANCELLED");stopSelf()}
