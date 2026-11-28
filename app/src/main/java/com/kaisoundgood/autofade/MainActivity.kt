@@ -21,6 +21,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -165,17 +177,18 @@ class MainActivity : ComponentActivity() {
        val space=if(compact) 4.dp else 12.dp
        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(space)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-         Column(Modifier.weight(1f)) {
-          Text("KAI SOUNDGOOD",color=Color(0xFFE4F5FF),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact) 22.sp else 32.sp,maxLines=1)
-          Text("A U T O  F A D E",color=Color(0xFF36D6BC),fontWeight=FontWeight.Bold,fontSize=12.sp)
+         Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {
+          Text("KAI SOUNDGOOD",style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFF829DBB),Color.White)),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact) 24.sp else 38.sp),maxLines=1)
+          Text("━━  A U T O  F A D E  ━━",color=Color(0xFF00E5FF),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact) 12.sp else 18.sp)
          }
          TextButton(onClick={standby=!standby}) { Text(if(standby) "หน้าหลัก" else "StandBy") }
          TextButton(onClick={options=true}) { Text("ตั้งค่า") }
         }
         Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
          val tint=when(clockStyle){0->Color(0xFF70E8FF);1->Color(0xFF36D6BC);2->Color.White;else->Color(0xFFE4F5FF)}
-         Box(Modifier.fillMaxWidth().then(if(clockStyle==0) Modifier.border(2.dp,Brush.horizontalGradient(listOf(Color.Cyan,Color(0xFFB946FF))),RoundedCornerShape(24.dp)) else Modifier).padding(4.dp),contentAlignment=Alignment.Center) {
-          if(clockStyle==3) Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically) {
+         Box(Modifier.fillMaxWidth().then(if(clockStyle==0) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF102039),Color.Black,Color(0xFF100A23))),RoundedCornerShape(32.dp)).border(3.dp,Brush.horizontalGradient(listOf(Color.Cyan,Color(0xFF255BFF),Color(0xFFB946FF))),RoundedCornerShape(32.dp)) else Modifier).padding(4.dp),contentAlignment=Alignment.Center) {
+          if(clockStyle==0 || clockStyle==1) NeonClock(clock,Modifier.fillMaxWidth().height((clockSize*.86f).dp),clockStyle==0)
+          else if(clockStyle==3) Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically) {
            clock.split(":").forEachIndexed { i,part ->
             if(i>0) Text(":",fontSize=(clockSize*.75f).sp,color=tint)
             Text(part,Modifier.background(Color(0xFF202A38),RoundedCornerShape(8.dp)).padding(horizontal=4.dp),fontSize=(clockSize*.82f).sp,fontWeight=FontWeight.Black,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,color=tint,maxLines=1)
@@ -191,13 +204,20 @@ class MainActivity : ComponentActivity() {
         if(!standby) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
          listOf(0,100).forEach { percent ->
           val accent=if(percent==0) Color(0xFFFF5278) else Color(0xFF36D6BC)
-          OutlinedButton(modifier=Modifier.weight(1f),enabled=armedAt==0L && fadeStatus!="FADING",onClick={shortcut(percent)},colors=ButtonDefaults.outlinedButtonColors(contentColor=accent)) {
-           Text(if(percent==0) "FADE OUT 0%" else "FADE IN 100%",fontSize=if(compact) 16.sp else 24.sp,fontWeight=FontWeight.Black)
+          val enabled=armedAt==0L && fadeStatus!="FADING"
+          val shape=RoundedCornerShape(18.dp)
+          Row(Modifier.weight(1f).clip(shape).background(Brush.verticalGradient(listOf(accent.copy(alpha=.40f),Color(0xFF080B13),accent.copy(alpha=.20f)))).border(2.dp,accent.copy(alpha=if(enabled) 1f else .3f),shape).clickable(enabled=enabled){shortcut(percent)}.padding(horizontal=12.dp,vertical=if(compact) 5.dp else 10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
+           Text(if(percent==0) "≪" else "≫",color=accent,fontSize=30.sp,fontWeight=FontWeight.Black)
+           Spacer(Modifier.width(12.dp))
+           Column(horizontalAlignment=Alignment.CenterHorizontally) {
+            Text(if(percent==0) "FADE OUT 0%" else "FADE IN 100%",color=Color.White,fontSize=if(compact) 18.sp else 26.sp,fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic)
+            Text(if(percent==0) "ค่อย ๆ ลดเสียง" else "ค่อย ๆ เพิ่มเสียง",color=accent,fontSize=11.sp)
+           }
           }
          }
         }
         if(!standby) Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-         Column(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF14141D),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
+         Column(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF19283D),Color(0xFF080C16),Color(0xFF102035))),RoundedCornerShape(20.dp)).border(1.dp,Color(0xFF356A9B),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
           Text("ตั้งเวลาหยุดเพลง",color=Color.LightGray,fontSize=14.sp)
           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
            OutlinedButton(enabled=armedAt==0L,onClick={TimePickerDialog(this@MainActivity,{_,h,m -> hour=h;minute=m},hour,minute,true).show()}) { Text(String.format(Locale.US,"%02d:%02d",hour,minute),fontSize=20.sp) }
@@ -210,7 +230,7 @@ class MainActivity : ComponentActivity() {
            else arm(Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY,hour);set(Calendar.MINUTE,minute);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);if(timeInMillis<=System.currentTimeMillis())add(Calendar.DAY_OF_YEAR,1) }.timeInMillis,false)
           }) { Text(if(armedAt>0L) "ยกเลิก Timer" else "เริ่มตั้งเวลา") }
          }
-         Column(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF14141D),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
+         Column(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF19283D),Color(0xFF080C16),Color(0xFF102035))),RoundedCornerShape(20.dp)).border(1.dp,Color(0xFF356A9B),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
           PlayingStrip(source,playing,fadeStatus=="FADING" || shortcutActive,pulse)
           Text("ระดับเสียง  "+(volume/max*100).toInt()+"%",fontSize=14.sp)
           Slider(enabled=fadeStatus!="FADING" && !shortcutActive,value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
@@ -238,5 +258,52 @@ private fun PlayingStrip(source:String, playing:Boolean, fading:Boolean, pulse:B
   Box(Modifier.width(5.dp).height(32.dp).background(color.copy(alpha=if((playing||fading)&& !pulse) .25f else 1f),RoundedCornerShape(3.dp)))
   Column(Modifier.weight(1f)) { Text(source,maxLines=1); Text(if(fading) "FADING" else if(playing) "PLAYING" else "NO ACTIVE AUDIO",color=color,fontSize=12.sp) }
   if(playing||fading) Row(horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically) { repeat(6) { i -> Box(Modifier.width(4.dp).height((if(pulse) 8+i*3 else 23-i*3).dp).background(color,RoundedCornerShape(2.dp))) } }
+ }
+}
+
+@Composable
+private fun NeonClock(clock:String, modifier:Modifier, glow:Boolean) {
+ Canvas(modifier) {
+  val unit=minOf(size.width/760f,size.height/120f)
+  val ox=(size.width-760f*unit)/2f
+  val oy=(size.height-120f*unit)/2f
+  val masks=listOf("abcdef","bc","abdeg","abcdg","bcfg","acdfg","acdefg","abc","abcdefg","abcdfg")
+  val segments=listOf(
+   floatArrayOf(13f,3f,67f,3f,75f,10f,67f,17f,13f,17f,5f,10f),
+   floatArrayOf(70f,20f,78f,12f,78f,49f,70f,57f,64f,49f,64f,26f),
+   floatArrayOf(70f,63f,78f,71f,78f,108f,70f,116f,64f,108f,64f,71f),
+   floatArrayOf(13f,103f,67f,103f,75f,110f,67f,117f,13f,117f,5f,110f),
+   floatArrayOf(10f,63f,16f,71f,16f,108f,8f,116f,2f,108f,2f,71f),
+   floatArrayOf(8f,12f,16f,20f,16f,49f,8f,57f,2f,49f,2f,20f),
+   floatArrayOf(13f,53f,67f,53f,75f,60f,67f,67f,13f,67f,5f,60f)
+  )
+  var x=56f
+  clock.forEachIndexed { index,ch ->
+   val tint=if(index>=6 && glow) Color(0xFFE66AFF) else Color(0xFF46CFFF)
+   if(ch==':') {
+    for(y in listOf(38f,82f)) {
+     val center=Offset(ox+(x+12f)*unit,oy+y*unit)
+     if(glow) drawCircle(tint.copy(alpha=.22f),12f*unit,center)
+     drawCircle(tint,6f*unit,center)
+    }
+    x+=40f
+   } else {
+    val mask=masks.getOrElse(ch.digitToIntOrNull()?:0){masks[0]}
+    segments.forEachIndexed { i,pts ->
+     val path=Path()
+     for(j in pts.indices step 2) {
+      val px=ox+(x+pts[j]+(120f-pts[j+1])*.12f)*unit
+      val py=oy+pts[j+1]*unit
+      if(j==0) path.moveTo(px,py) else path.lineTo(px,py)
+     }
+     path.close()
+     if(('a'+i) in mask) {
+      if(glow) for(w in listOf(13f,8f,4f)) drawPath(path,tint.copy(alpha=.10f),style=Stroke(w*unit))
+      drawPath(path,Brush.verticalGradient(listOf(Color.White,tint,Color.White),startY=oy,endY=oy+120f*unit))
+     } else drawPath(path,tint.copy(alpha=.055f))
+    }
+    x+=92f
+   }
+  }
  }
 }
