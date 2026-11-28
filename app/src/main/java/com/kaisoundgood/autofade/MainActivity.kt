@@ -10,6 +10,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -82,7 +84,7 @@ class MainActivity : ComponentActivity() {
     }
    }
    MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFF36D6BC), background=Color.Black, surface=Color(0xFF121C29))) {
-    if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column { 
+    if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
         Row(verticalAlignment=Alignment.CenterVertically) {
          Checkbox(enabled=armedAt==0L,checked=lockAfter,onCheckedChange={enabled -> lockAfter=enabled; if(enabled && !admin.isAdminActive(adminComponent)) startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))})
          Text("ล็อกหน้าจอหลังหยุดเพลง")
@@ -92,6 +94,17 @@ class MainActivity : ComponentActivity() {
         Text(if(lockAfter && !adminReady) "ต้องอนุญาต Device Admin ก่อนตั้งเวลา" else "ล็อกหน้าจอโดยไม่ต้อง Root",fontSize=12.sp)
         TextButton(onClick={if(android.os.Build.VERSION.SDK_INT>=31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:"+packageName)))}) { Text(if(exact) "Exact Alarm พร้อม" else "เปิดสิทธิ์ Exact Alarm") }
 
+ TextButton(enabled=armedAt==0L,onClick={if(admin.isAdminActive(adminComponent)) admin.lockNow() else {options=false;setup=true}}) { Text("ทดสอบล็อกหน้าจอ") }
+ TextButton(enabled=armedAt==0L,onClick={
+  if(admin.isAdminActive(adminComponent)) admin.removeActiveAdmin(adminComponent)
+  lockAfter=false
+ }) { Text("ยกเลิกสิทธิ์ผู้ดูแลอุปกรณ์") }
+ TextButton(enabled=armedAt==0L,onClick={
+  if(admin.isAdminActive(adminComponent)) admin.removeActiveAdmin(adminComponent)
+  lockAfter=false
+  options=false
+  startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))
+ }) { Text("ถอนการติดตั้ง (เปิดข้อมูลแอป)") }
  TextButton(onClick={options=false;setup=true}) { Text("ตรวจสอบสิทธิ์") }
  }},confirmButton={TextButton(onClick={options=false}) { Text("เสร็จสิ้น") }})
     Surface(Modifier.fillMaxSize(), color=MaterialTheme.colorScheme.background) {
