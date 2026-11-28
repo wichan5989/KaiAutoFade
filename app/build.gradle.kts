@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
  namespace = "com.kaisoundgood.autofade"
  compileSdk = 35
- defaultConfig { applicationId = "com.kaisoundgood.autofade"; minSdk = 28; targetSdk = 35; versionCode = 13; versionName = "1.1.2" }
+ defaultConfig { applicationId = "com.kaisoundgood.autofade"; minSdk = 28; targetSdk = 35; versionCode = 14; versionName = "1.2.0" }
  buildFeatures { compose = true }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
