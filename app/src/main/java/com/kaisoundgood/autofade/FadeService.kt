@@ -1,0 +1,62 @@
+package com.kaisoundgood.autofade
+import android.app.*
+import android.content.*
+import android.os.*
+import android.media.AudioManager
+import android.media.session.*
+import android.app.admin.DevicePolicyManager
+import java.util.Calendar
+
+class FadeService : Service() {
+ private val handler=Handler(Looper.getMainLooper())
+ private val prefs by lazy { getSharedPreferences("fade_settings",MODE_PRIVATE) }
+ private val audio by lazy { getSystemService(AudioManager::class.java) }
+ private var original:Int?=null
+ private var begin=0L
+ private var wake:PowerManager.WakeLock?=null
+ private var target=0L
+ private var test=false
+ private var repeat=false
+ private var lock=false
+ override fun onBind(intent:Intent?)=null
+ override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+  if(intent?.action=="CANCEL"){cancel();return START_NOT_STICKY}
+  if(intent==null){stopSelf();return START_NOT_STICKY}
+  handler.removeCallbacksAndMessages(null)
+  target=intent.getLongExtra("target",0)
+  test=intent.getBooleanExtra("test",false)
+  repeat=intent.getBooleanExtra("repeat",false)
+  lock=intent.getBooleanExtra("lock",false)
+  val nm=getSystemService(NotificationManager::class.java)
+  nm.createNotificationChannel(NotificationChannel("timer","Kai Auto Fade timer",NotificationManager.IMPORTANCE_LOW))
+  val open=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
+  val stop=PendingIntent.getService(this,2,Intent(this,FadeService::class.java).setAction("CANCEL"),PendingIntent.FLAG_IMMUTABLE)
+  startForeground(41,Notification.Builder(this,"timer").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("Kai Auto Fade").setContentText("Timer armed").setContentIntent(open).addAction(Notification.Action.Builder(null,"Cancel",stop).build()).setOngoing(true).build())
+  wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"KaiAutoFade:timer").apply { acquire(26*60*60*1000L) }
+  save("ARMED")
+  handler.post(tick)
+  return START_NOT_STICKY
+ }
+ private fun save(status:String){prefs.edit().putLong("active_target",target).putString("active_status",status).apply()}
+ private val tick=object:Runnable{
+  override fun run(){
+   if(target<=0){cancel();return}
+   if(target-System.currentTimeMillis()>6000){handler.postDelayed(this,250);return}
+   if(original==null){original=audio.getStreamVolume(AudioManager.STREAM_MUSIC);begin=SystemClock.elapsedRealtime();save("FADING")}
+   val p=((SystemClock.elapsedRealtime()-begin)/6000.0).coerceIn(0.0,1.0)
+   runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,(original!!*(1-p*p*(3-2*p))).toInt(),0) }
+   if(p<1){handler.postDelayed(this,50);return}
+   val media=getSystemService(MediaSessionManager::class.java)
+   runCatching { media.getActiveSessions(ComponentName(this@FadeService,MediaAccess::class.java)).filter { it.playbackState?.state==PlaybackState.STATE_PLAYING }.forEach { it.transportControls.pause() } }
+   original=null
+   if(lock&&!test) runCatching { getSystemService(DevicePolicyManager::class.java).lockNow() }
+   if(repeat&&!test){
+    target=Calendar.getInstance().apply { timeInMillis=target;add(Calendar.DAY_OF_YEAR,1) }.timeInMillis
+    wake?.let { if(it.isHeld)it.release();it.acquire(26*60*60*1000L) }
+    save("ARMED");handler.postDelayed(this,250)
+   }else{target=0;save("STOP REQUESTED");stopSelf()}
+  }
+ }
+ private fun cancel(){handler.removeCallbacksAndMessages(null);original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };original=null;target=0;save("CANCELLED");stopSelf()}
+ override fun onDestroy(){handler.removeCallbacksAndMessages(null);wake?.let{if(it.isHeld)it.release()};super.onDestroy()}
+}
