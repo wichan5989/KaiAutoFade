@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
   setContent {
    var clock by remember { mutableStateOf("00:00:00") }
    var thaiDate by remember { mutableStateOf("") }
+   var options by remember { mutableStateOf(false) }
    var standby by remember { mutableStateOf(false) }
    var setup by remember { mutableStateOf(!prefs.getBoolean("setup_done",false)) }
    var exact by remember { mutableStateOf(false) }
@@ -90,6 +91,18 @@ class MainActivity : ComponentActivity() {
     }
    }
    MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFF36D6BC), background=Color.Black, surface=Color(0xFF121C29))) {
+    if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column { 
+        Row(verticalAlignment=Alignment.CenterVertically) {
+         Checkbox(enabled=armedAt==0L,checked=lockAfter,onCheckedChange={enabled -> lockAfter=enabled; if(enabled && !admin.isAdminActive(adminComponent)) startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))})
+         Text("ล็อกหน้าจอหลังหยุดเพลง")
+        }
+        Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(enabled=armedAt==0L,checked=repeatDaily,onCheckedChange={repeatDaily=it}); Text("ตั้งซ้ำทุกวัน") }
+        Text("หลัง Fade: "+if(lockAfter) "ล็อกหน้าจอ" else "หยุดเพลงเท่านั้น",fontSize=12.sp)
+        Text(if(lockAfter && !adminReady) "ต้องอนุญาต Device Admin ก่อนตั้งเวลา" else "ล็อกหน้าจอโดยไม่ต้อง Root",fontSize=12.sp)
+        TextButton(onClick={if(android.os.Build.VERSION.SDK_INT>=31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:"+packageName)))}) { Text(if(exact) "Exact Alarm พร้อม" else "เปิดสิทธิ์ Exact Alarm") }
+
+ TextButton(onClick={options=false;setup=true}) { Text("ตรวจสอบสิทธิ์") }
+ }},confirmButton={TextButton(onClick={options=false}) { Text("เสร็จสิ้น") }})
     Surface(Modifier.fillMaxSize(), color=MaterialTheme.colorScheme.background) {
      if(setup || !allowed) {
       Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement=Arrangement.Center) {
@@ -116,14 +129,16 @@ class MainActivity : ComponentActivity() {
        TextButton(onClick={standby=false}) { Text("กลับหน้าควบคุม") }
       }
      } else {
-      Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-       Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) { Text("KAI AUTO FADE",color=MaterialTheme.colorScheme.primary,fontSize=18.sp); TextButton(onClick={setup=true}) { Text("สิทธิ์") } }
+      BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp)) {
+      val clockSize=(maxWidth.value*0.105f).coerceIn(42f,110f)
+      Row(Modifier.fillMaxSize(), horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+       Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) { Text("KAI AUTO FADE",color=MaterialTheme.colorScheme.primary,fontSize=18.sp); TextButton(onClick={options=true}) { Text("ตั้งค่า") } }
         Row(verticalAlignment=Alignment.CenterVertically) {
-         Text(clock.take(2),fontSize=64.sp,fontWeight=FontWeight.Black,color=Color(0xFFDF65B6),letterSpacing=(-3).sp)
-         Text(":",fontSize=52.sp,fontWeight=FontWeight.Black,color=Color(0xFF999999))
+         Text(clock.take(2),fontSize=clockSize.sp,fontWeight=FontWeight.Black,color=Color(0xFFDF65B6),letterSpacing=(-3).sp)
+         Text(":",fontSize=(clockSize*.7f).sp,fontWeight=FontWeight.Black,color=Color(0xFF999999))
          Text(clock.drop(3).take(2),fontSize=64.sp,fontWeight=FontWeight.Black,color=Color(0xFFA58AFF),letterSpacing=(-3).sp)
-         Text(":"+clock.takeLast(2),fontSize=32.sp,fontWeight=FontWeight.Bold,color=Color(0xFFDF65B6))
+         Text(":"+clock.takeLast(2),fontSize=(clockSize*.38f).sp,fontWeight=FontWeight.Bold,color=Color(0xFFDF65B6))
         }
         Text(thaiDate,fontSize=13.sp,color=Color.LightGray)
         OutlinedButton(enabled=armedAt==0L,onClick={TimePickerDialog(this@MainActivity,{_,h,m -> hour=h;minute=m},hour,minute,true).show()}) { Text(String.format(Locale.US,"STOP AT  %02d:%02d",hour,minute)) }
@@ -134,22 +149,17 @@ class MainActivity : ComponentActivity() {
        }
        Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Text("NOW PLAYING",color=MaterialTheme.colorScheme.primary)
-        Text(song,fontSize=24.sp,maxLines=2)
+        Text(song,fontSize=20.sp,maxLines=2)
         PlayingStrip(source,playing,fadeStatus=="FADING",pulse)
         Text("DEVICE MEDIA VOLUME  ${(volume/max*100).toInt()}%")
         Slider(enabled=fadeStatus!="FADING",value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
-        Text("ระดับเสียงรวมของเครื่อง",fontSize=12.sp)
+        
         Row { TextButton(onClick={standby=true}) { Text("StandBy") }; TextButton(onClick={if(armedAt==0L){testMode=true;arm(System.currentTimeMillis()+6000,true)}}) { Text("Test Fade") } }
-        Row(verticalAlignment=Alignment.CenterVertically) {
-         Checkbox(enabled=armedAt==0L,checked=lockAfter,onCheckedChange={enabled -> lockAfter=enabled; if(enabled && !admin.isAdminActive(adminComponent)) startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))})
-         Text("ล็อกหน้าจอหลังหยุดเพลง")
-        }
-        Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(enabled=armedAt==0L,checked=repeatDaily,onCheckedChange={repeatDaily=it}); Text("ตั้งซ้ำทุกวัน") }
-        Text("หลัง Fade: "+if(lockAfter) "ล็อกหน้าจอ" else "หยุดเพลงเท่านั้น",fontSize=12.sp)
-        Text(if(lockAfter && !adminReady) "ต้องอนุญาต Device Admin ก่อนตั้งเวลา" else "ล็อกหน้าจอโดยไม่ต้อง Root",fontSize=12.sp)
-        TextButton(onClick={if(android.os.Build.VERSION.SDK_INT>=31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:"+packageName)))}) { Text(if(exact) "Exact Alarm พร้อม" else "เปิดสิทธิ์ Exact Alarm") }
+        Text(if(lockAfter) "AUTO LOCK • ON" else "AUTO LOCK • OFF",fontSize=12.sp,color=Color(0xFFA58AFF))
+        Text(if(repeatDaily) "REPEAT DAILY • ON" else "REPEAT DAILY • OFF",fontSize=12.sp,color=Color.LightGray)
         Text("6s FADE • Background",fontSize=12.sp)
        }
+      }
       }
      }
     }
