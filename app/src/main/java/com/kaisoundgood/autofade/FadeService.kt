@@ -26,9 +26,18 @@ class FadeService : Service() {
  override fun onBind(intent:Intent?)=null
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
   if(intent?.action=="WAKE" && prefs.getLong("active_target",0L)<=0){stopSelf();return START_NOT_STICKY}
-  if(intent?.action=="WAKE" && original!=null)return START_STICKY
+  if(intent?.action=="WAKE" && (original!=null || target>0L && prefs.getString("active_status","") in listOf("FADING","M32_SEQUENCE")))return START_STICKY
   if(intent?.action=="CANCEL"){cancel();return START_NOT_STICKY}
-  if(intent==null && prefs.getLong("active_target",0L)<=System.currentTimeMillis()){target=0;save("TIMER INTERRUPTED");stopSelf();return START_NOT_STICKY}
+  if(intent==null || intent.action=="WAKE"){
+   val savedTarget=prefs.getLong("active_target",0L)
+   val savedStatus=prefs.getString("active_status","")
+   if(savedStatus in listOf("FADING","M32_SEQUENCE") || savedTarget<=0L || savedTarget<System.currentTimeMillis()-7000L){
+    TimerAlarm.cancel(this);target=0L
+    val reason=if(savedStatus in listOf("FADING","M32_SEQUENCE"))"FADE INTERRUPTED — manual check required" else "TIMER INTERRUPTED"
+    prefs.edit().putString("last_result",reason).putLong("last_run",System.currentTimeMillis()).putInt("fade_progress",0).remove("fade_stage").commit()
+    save(reason);stopSelf();return START_NOT_STICKY
+   }
+  }
   if(mixerJob?.isAlive==true)return START_STICKY
   mixerCancelled=false;mixerResult=""
   handler.removeCallbacksAndMessages(null)
@@ -41,7 +50,6 @@ class FadeService : Service() {
   mixerShutdown=if(request!=null) prefs.getBoolean("m32_shutdown",true) else prefs.getBoolean("active_m32_shutdown",false)
   mixerPath=(prefs.getString(if(request!=null) "m32_fader" else "active_m32_fader","/dca/5/fader") ?: "/dca/5/fader")
   prefs.edit().putBoolean("active_m32_fade",mixerEnabled).putBoolean("active_m32_shutdown",mixerShutdown).putString("active_m32_fader",mixerPath).apply()
-  if(intent==null && prefs.getString("active_status","") in listOf("FADING","M32_SEQUENCE")){target=0;save("FADE INTERRUPTED");stopSelf();return START_NOT_STICKY}
   wake?.let { if(it.isHeld) it.release() }
   prefs.edit().putBoolean("active_test",test).putBoolean("active_repeat",repeat).putBoolean("active_lock",lock).apply()
   val nm=getSystemService(NotificationManager::class.java)
@@ -59,7 +67,7 @@ class FadeService : Service() {
   handler.post(tick)
  }
  private fun progress(stage:String,p:Float){prefs.edit().putString("fade_stage",stage).putInt("fade_progress",(p.coerceIn(0f,1f)*100).toInt()).apply()}
- private fun save(status:String){prefs.edit().putLong("active_target",target).putString("active_status",status).apply()}
+ private fun save(status:String){prefs.edit().putLong("active_target",target).putString("active_status",status).commit()}
  private val tick=object:Runnable{
   override fun run(){
    if(target<=0){cancel();return}
