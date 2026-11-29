@@ -575,17 +575,40 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var confirmed by remember { mutableStateOf(false) }
  val eqScope=rememberCoroutineScope()
  var syncRequest by remember { mutableIntStateOf(0) }
- LaunchedEffect(rack,bank,mixer,syncRequest){
-  gains=null;confirmed=false;pending=null
+ var dragActive by remember { mutableStateOf(false) }
+ var lastEdit by remember { mutableLongStateOf(0L) }
+ val edits=remember(rack,bank,mixer,syncRequest,activeIp){kotlinx.coroutines.channels.Channel<Pair<Int,Float>>(kotlinx.coroutines.channels.Channel.CONFLATED)}
+ LaunchedEffect(rack,bank,mixer,syncRequest,activeIp){
+  gains=null;confirmed=false;pending=null;dragActive=false;lastEdit=0L
   if(!mixer){eqStatus="GEQ: select M32";return@LaunchedEffect}
   eqStatus="GEQ: syncing..."
-  val r=rack;val b=bank
-  repeat(3){ attempt ->
-   val result=withContext(Dispatchers.IO){runCatching{readGeq(r,b)}}
-   if(result.isSuccess){gains=result.getOrNull();eqStatus="GEQ synced";return@LaunchedEffect}
-   eqStatus="Sync: "+(result.exceptionOrNull()?.message?:"No response")
-   if(attempt<2)delay(500)
+  val r=rack;val b=bank;val host=activeIp
+  while(isActive){
+   if(!dragActive && android.os.SystemClock.elapsedRealtime()-lastEdit>350){
+    val started=lastEdit
+    val result=withContext(Dispatchers.IO){runCatching{readGeq(r,b,host)}}
+    if(!dragActive && started==lastEdit){
+     if(result.isSuccess){gains=result.getOrNull();eqStatus="GEQ LIVE"}
+     else {confirmed=false;gains=null;eqStatus="GEQ offline"}
+    }
+   }
+   delay(250)
   }
+ }
+ LaunchedEffect(edits,confirmed){
+  if(!confirmed || !mixer)return@LaunchedEffect
+  val r=rack;val b=bank;val host=activeIp
+  try {
+   withContext(Dispatchers.IO){
+    DatagramSocket().use { socket ->
+     socket.connect(InetAddress.getByName(host),10023);socket.soTimeout=350;geqCheck(socket,r,b)
+     for(edit in edits){
+      geqSend(socket,geqPath(r,b,edit.first),(edit.second.coerceIn(-15f,15f)+15f)/30f)
+      delay(40)
+     }
+    }
+   }
+  } catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){confirmed=false;eqStatus="GEQ write failed"}
  }
  val modeNow by rememberUpdatedState(mode)
  val geqNow by rememberUpdatedState(geq)
@@ -698,7 +721,13 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   },confirmButton={TextButton(onClick={peakMenu=false}){Text("Close")}})
   if(geq) {
    val g=gains
-   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&g!=null&&mixer){i,v-> val r=rack;val b=bank;confirmed=false;eqScope.launch { val result=withContext(Dispatchers.IO){runCatching{writeGeq(r,b,i,v);readGeq(r,b)}};if(r==rack&&b==bank){gains=result.getOrNull();confirmed=result.isSuccess&&mixer;eqStatus=if(result.isSuccess)"GEQ readback "+(gains?.get(i)?:0f)+" dB" else "Write: "+result.exceptionOrNull()?.message} } }
+   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&g!=null&&mixer,onDragState={dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
+    if(confirmed && mixer){
+     lastEdit=android.os.SystemClock.elapsedRealtime()
+     gains=gains?.toMutableList()?.apply{set(i,v)}
+     edits.trySend(i to v)
+    }
+   }
    pending?.let { (i,v) -> AlertDialog(onDismissRequest={pending=null},title={Text("Rack "+rack+" · "+bandHz[i]+" Hz")},text={Text("Set "+v+" dB?")},confirmButton={TextButton(onClick={pending=null;val r=rack;val b=bank;eqScope.launch {val result=withContext(Dispatchers.IO){runCatching{writeGeq(r,b,i,v);readGeq(r,b)}.getOrNull()};if(r==rack&&b==bank){gains=result;confirmed=false}}}){Text("Apply")}},dismissButton={TextButton(onClick={pending=null}){Text("Cancel")}}) }
   } else RtaDisplay(levels.map{it+offset},history,mode,floor,style,Modifier.fillMaxWidth().weight(1f),peakHoldSetting="1 sec")
   Row(Modifier.fillMaxWidth()){bandHz.forEach { hz -> Text(if(hz>=1000)(hz/1000f).toString().removeSuffix(".0")+"k" else hz.toString(),Modifier.weight(1f),fontSize=7.sp,maxLines=1,textAlign=TextAlign.Center) }}
@@ -730,20 +759,21 @@ private fun geqCheck(socket:DatagramSocket,r:Int,b:Int) {
  }
  require(type in listOf("GEQ2","TEQ2","GEQ","TEQ") && (b==0||type.endsWith("2"))){"Not a compatible GEQ"}
 }
-private fun readGeq(r:Int,b:Int):List<Float> = DatagramSocket().use { socket ->
- socket.connect(InetAddress.getByName("192.168.0.100"),10023);socket.soTimeout=350;geqCheck(socket,r,b)
+private fun readGeq(r:Int,b:Int,host:String="192.168.0.100"):List<Float> = DatagramSocket().use { socket ->
+ socket.connect(InetAddress.getByName(host),10023);socket.soTimeout=350;geqCheck(socket,r,b)
  List(31){i->val p=geqPath(r,b,i);geqSend(socket,p);val(t,buf)=geqReply(socket,p);require(t==",f");val f=buf.float;require(f in 0f..1f);f*30f-15f}
 }
 private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  socket.connect(InetAddress.getByName("192.168.0.100"),10023);socket.soTimeout=350;geqCheck(socket,r,b);geqSend(socket,geqPath(r,b,i),(v.coerceIn(-15f,15f)+15f)/30f)
 }}
-@Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,mode:RtaMode,history:List<List<Float>>,offset:Float,peakHold:Int,peakReset:Int,mixer:Boolean,modifier:Modifier,enabled:Boolean,onSet:(Int,Float)->Unit){
+@Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,mode:RtaMode,history:List<List<Float>>,offset:Float,peakHold:Int,peakReset:Int,mixer:Boolean,modifier:Modifier,enabled:Boolean,onDragState:(Boolean)->Unit,onSet:(Int,Float)->Unit){
+ val dragState by rememberUpdatedState(onDragState)
  val callback by rememberUpdatedState(onSet)
  val peaks=remember(peakHold,peakReset,mixer){FloatArray(31){Float.NEGATIVE_INFINITY}}
  val peakAt=remember(peakHold,peakReset,mixer){LongArray(31)}
  var dragBand by remember { mutableIntStateOf(-1) }
  var dragValue by remember { mutableFloatStateOf(0f) }
- Canvas(modifier.background(Color(0xFF15171A)).pointerInput(enabled){if(enabled){var band=0;var v=0f;detectDragGestures(onDragStart={p->band=(p.x/size.width*31).toInt().coerceIn(0,30);v=(15f-30f*p.y/size.height).coerceIn(-15f,15f);dragBand=band;dragValue=v},onDragEnd={dragBand=-1;callback(band,(v*2).roundToInt()/2f)},onDragCancel={dragBand=-1}){change,_->v=(15f-30f*change.position.y/size.height).coerceIn(-15f,15f);dragValue=v;change.consume()}}}){
+ Canvas(modifier.background(Color(0xFF15171A)).pointerInput(enabled){if(enabled){var band=0;var v=0f;detectDragGestures(onDragStart={p->band=(p.x/size.width*31).toInt().coerceIn(0,30);v=(15f-30f*p.y/size.height).coerceIn(-15f,15f);dragBand=band;dragValue=v;dragState(true);callback(band,(v*2).roundToInt()/2f)},onDragEnd={callback(band,(v*2).roundToInt()/2f);dragBand=-1;dragState(false)},onDragCancel={dragBand=-1;dragState(false)}){change,_->v=(15f-30f*change.position.y/size.height).coerceIn(-15f,15f);dragValue=v;callback(band,(v*2).roundToInt()/2f);change.consume()}}}){
  val dx=size.width/31;val h=size.height
  val path=Path();path.moveTo(0f,h)
  levels.forEachIndexed{i,db->path.lineTo((i+.5f)*dx,h*(1-((db-floor)/(-floor)).coerceIn(0f,1f)))}
