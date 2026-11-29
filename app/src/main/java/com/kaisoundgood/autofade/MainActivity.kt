@@ -207,7 +207,7 @@ class MainActivity : ComponentActivity() {
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=playingFlash,onCheckedChange={playingFlash=it});Text("Playing Flash")}
         TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={resetConfirm=true}){Text("คืนค่าเริ่มต้นของแอป",color=Color(0xFFFFBB64))}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=animatedLogo,onCheckedChange={animatedLogo=it});Text("Animated Logo")}
-        TextButton(onClick={logoPicker.launch(arrayOf("image/gif"))}){Text("เลือกไฟล์ GIF โลโก้")}
+        TextButton(onClick={logoPicker.launch(arrayOf("image/gif"))}){Text(if(logoFile.exists()) "เปลี่ยนไฟล์ GIF โลโก้" else "เลือกไฟล์ GIF โลโก้ (ยังไม่ได้เลือก)")}
         TextButton(onClick={bandDraft=bandSchedule;options=false;bandEditor=true}){Text("แก้ไขตารางวง / Live Band Schedule")}
         Text("Screen Alert Settings",fontWeight=FontWeight.Bold)
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=alertEnabled,onCheckedChange={alertEnabled=it});Text("เปิดการแจ้งเตือนด้วยแสง")}
@@ -275,6 +275,7 @@ class MainActivity : ComponentActivity() {
        val space=if(compact || rtaPage) 4.dp else 12.dp
        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(space)) {
         Box(Modifier.fillMaxWidth().height(if(compact || rtaPage) 54.dp else 76.dp)) {
+         Text(thaiDate,modifier=Modifier.align(Alignment.CenterStart).fillMaxWidth(.30f).padding(start=12.dp),fontSize=if(compact||rtaPage) 14.sp else 18.sp,color=Color.LightGray,maxLines=2)
          Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
           if(logoFile.exists() && logoRevision>=0 && android.os.Build.VERSION.SDK_INT>=28){
            key(logoRevision,animatedLogo){KaiGifLogo(logoFile,animatedLogo,Modifier.height(if(compact||rtaPage)54.dp else 76.dp).width(150.dp))}
@@ -310,7 +311,7 @@ class MainActivity : ComponentActivity() {
           BandSchedulePanel(bandSchedule,clock,true,Modifier.weight(1f))
           }
          }
-         Text(thaiDate,fontSize=if(compact) 14.sp else 20.sp,color=Color.LightGray)
+
          if(standby) {
           Text(if(armedAt>0L) "หยุดเพลงใน "+countdown else "ยังไม่ได้ตั้งเวลา",fontSize=24.sp,color=Color(0xFFFFBB64))
           Text(if(playing) "PLAYING" else "NO ACTIVE AUDIO",color=if(playing) Color(0xFF36D6BC) else Color.Gray)
@@ -1215,7 +1216,7 @@ private fun bandSlots(raw:String,day:String):List<BandSlot>{
  if(android.os.Build.VERSION.SDK_INT>=28){runCatching{
  val d=android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(file)){decoder,info,_->val w=info.size.width;val h=info.size.height;val ratio=minOf(1f,360f/w);decoder.setTargetSize((w*ratio).toInt().coerceAtLeast(1),(h*ratio).toInt().coerceAtLeast(1))}
  setImageDrawable(d)
- if(d is android.graphics.drawable.AnimatedImageDrawable){d.repeatCount=android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE;if(animate)d.start()}
+ if(d is android.graphics.drawable.AnimatedImageDrawable){d.repeatCount=android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE;if(animate){post{d.start()}}}
  }}
  }
  },onRelease={view->(view.drawable as? android.graphics.drawable.Animatable)?.stop();view.setImageDrawable(null)})
