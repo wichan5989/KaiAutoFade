@@ -764,7 +764,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    }
   },confirmButton={TextButton(onClick={peakMenu=false}){Text("Close")}})
   if(peq){
-   PeqPanel(activeIp,mixBus,mixer,levels.map{it+offset},floor,if(fbEnabled)fbBands else emptyList(),Modifier.fillMaxWidth().weight(1f))
+   PeqPanel(activeIp,mixBus,mixer,levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbBands else emptyList(),Modifier.fillMaxWidth().weight(1f))
   } else if(geq) {
    val g=gains
    GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbBands else emptyList(),onDragState={dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
@@ -872,7 +872,9 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
 }
 
 
-@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,levels:List<Float>,floor:Float,fb:List<Int>,modifier:Modifier){
+@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,levels:List<Float>,floor:Float,offset:Float,peakHold:Int,peakReset:Int,fb:List<Int>,modifier:Modifier){
+ val peaks=remember(peakHold,peakReset,mixer,host){FloatArray(31){Float.NEGATIVE_INFINITY}}
+ val peakAt=remember(peakHold,peakReset,mixer,host){LongArray(31)}
  val root=String.format(Locale.US,"/bus/%02d/eq",bus)
  var values by remember(host,bus){mutableStateOf<List<Float>?>(null)}
  var live by remember(host,bus){mutableStateOf(false)}
@@ -960,6 +962,15 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
     for(i in 0..5){val curve=Path();curve.moveTo(0f,h/2);for(k in 0..240){val x=k/240f;curve.lineTo(x*w,y(response(i,x)))};curve.lineTo(w,h/2);curve.close();drawPath(curve,colors[i].copy(alpha=.24f))}
     val total=Path();for(k in 0..240){val x=k/240f;val yy=y((0..5).sumOf{response(it,x).toDouble()}.toFloat());if(k==0)total.moveTo(0f,yy)else total.lineTo(x*w,yy)};drawPath(total,Color(0xFFFFD54F),style=Stroke(2.dp.toPx()))
     for(i in 0..5){val point=Offset(v[i*3]*w,(1-v[i*3+1])*h);drawCircle(colors[i],9.dp.toPx(),point);if(i==selected)drawCircle(Color.White,13.dp.toPx(),point,style=Stroke(2.dp.toPx()))}
+   }
+   if(peakHold!=0){
+    val now=android.os.SystemClock.elapsedRealtime()
+    levels.forEachIndexed{i,db->
+     val raw=db-offset
+     if(raw>=peaks[i] || (peakHold>0 && now-peakAt[i]>=peakHold)){peaks[i]=raw;peakAt[i]=now}
+     val y=h*(1-((peaks[i]+offset-floor)/(-floor)).coerceIn(0f,1f))
+     drawLine(Color.White,Offset((i+.30f)*dx,y),Offset((i+.70f)*dx,y),1.5.dp.toPx())
+    }
    }
   }
   Row(Modifier.align(Alignment.TopStart).background(Color(0xCC101923)),verticalAlignment=Alignment.CenterVertically){
