@@ -35,6 +35,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
@@ -708,12 +709,12 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  LaunchedEffect(fbEnabled,mixer,activeIp){
   val scores=FloatArray(31)
   var lastFrame=0L
-  var confirmedFrames=0
+  val held=IntArray(31)
   while(isActive){
    if(!fbEnabled){fbBands=emptyList();fbStrength=List(31){0f};break}
    val now=android.os.SystemClock.elapsedRealtime()
    val raw=fbRaw
-   if(now-fbAt>500){scores.fill(0f);fbBands=emptyList();fbStrength=scores.toList();confirmedFrames=0}
+   if(now-fbAt>500){scores.fill(0f);fbBands=emptyList();fbStrength=scores.toList();held.fill(0)}
    else if(fbAt!=lastFrame&&raw.size>=31){
     lastFrame=fbAt
     val target=FloatArray(31)
@@ -729,9 +730,9 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     }
     for(i in 0..30){scores[i]+=(target[i]-scores[i])*(if(target[i]>scores[i]) .45f else .18f)}
     fbStrength=scores.toList()
-    val candidates=(0..30).filter{scores[it]>.65f}
-    confirmedFrames=if(candidates.isNotEmpty())confirmedFrames+1 else 0
-    fbBands=if(confirmedFrames>=5)candidates.sortedByDescending{scores[it]}.take(5) else emptyList()
+    for(i in 0..30){held[i]=if(scores[i]>.65f)held[i]+1 else 0}
+    fbBands=(0..30).filter{held[it]>=5}.sortedByDescending{scores[it]}.take(5)
+    fbStrength=scores.mapIndexed{i,v->if(held[i]>=5)max(.85f,v) else min(.79f,v)}
    }
    delay(50)
   }
@@ -920,7 +921,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  RtaMode.BAR->levels.forEachIndexed{i,db->val y=h*(1-((db-floor)/(-floor)).coerceIn(0f,1f));drawRect(heat(db,floor),Offset(i*dx+dx*.1f,y),Size(dx*.8f,h-y))}
  RtaMode.SPECTROGRAM->{val stride=max(1,(history.size+79)/80);val rows=history.filterIndexed{i,_->i%stride==0};val rh=h/rows.size.coerceAtLeast(1);rows.forEachIndexed{j,row->row.forEachIndexed{i,db->drawRect(heat(db+offset,floor),Offset(i*dx,j*rh),Size(dx+1,rh+1))}}}
  }
- fbBands.forEachIndexed{i,v->if(v>.025f){val x=(i+.5f)*dx;drawLine(Color(0xFFFFD54F).copy(alpha=.35f+.65f*v),Offset(x,h),Offset(x,h-h*.24f*v),1.5.dp.toPx())}}
+ drawFbMarkers(fbBands,levels,floor,false)
  for(j in 0..6){val y=h*j/6;drawLine(Color.Gray.copy(alpha=.35f),Offset(0f,y),Offset(size.width,y))}
  gains.forEachIndexed{i,g->val x=(i+.5f)*dx;val y=h*(15f-(if(i==dragBand)dragValue else g))/30f;drawLine(Color(0xFF090A0B),Offset(x,0f),Offset(x,h),3f);drawRect(Brush.verticalGradient(listOf(Color.LightGray,Color.DarkGray,Color.LightGray),startY=y-8.dp.toPx(),endY=y+8.dp.toPx()),Offset(x-dx*.28f,y-8.dp.toPx()),Size(dx*.56f,16.dp.toPx()))}
  if(peakHold!=0 && mode!=RtaMode.SPECTROGRAM){
@@ -1037,7 +1038,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
    val p=Path();p.moveTo(0f,h);levels.forEachIndexed{i,v->p.lineTo((i+.5f)*dx,h*(1-((v-floor)/(-floor)).coerceIn(0f,1f)))};p.lineTo(w,h);p.close();drawPath(p,Color(0xFF656970))
    for(i in 0..6){val y=h*i/6;drawLine(Color.Gray.copy(alpha=.4f),Offset(0f,y),Offset(w,y))}
    bandHz.forEach{hz->val x=(log10(hz/20.0)/3*w).toFloat();drawLine(Color.Gray.copy(alpha=.3f),Offset(x,0f),Offset(x,h))}
-   fb.forEachIndexed{i,v->if(v>.025f){val x=(i+.5f)*dx;drawLine(Color.Yellow.copy(alpha=.35f+.65f*v),Offset(x,h),Offset(x,h-h*.24f*v),1.5.dp.toPx())}}
+   drawFbMarkers(fb,levels,floor,true)
    values?.let{v->
     fun response(i:Int,x:Float):Float{val delta=(x-v[i*3])*ln(1000f);val width=q(v[i*3+2]).coerceAtLeast(.1f);return (v[i*3+1]*30-15)/(1+4*width*width*sinh(delta)*sinh(delta))}
     fun y(db:Float)=h*(.5f-db/30f)
@@ -1075,5 +1076,29 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
   if(position==0||position==2)edge(Offset(x,bottom),Offset(right,bottom))
   if(position==0||position==3){edge(Offset(x,y),Offset(x,bottom));edge(Offset(right,y),Offset(right,bottom))}
   if(position==4){val l=24.dp.toPx();for(xx in listOf(x,right))for(yy in listOf(y,bottom)){edge(Offset(xx,yy),Offset(xx+if(xx==x)l else -l,yy));edge(Offset(xx,yy),Offset(xx,yy+if(yy==y)l else -l))}}
+ }
+}
+
+private fun DrawScope.drawFbMarkers(scores:List<Float>,levels:List<Float>,floor:Float,logAxis:Boolean){
+ val h=size.height;val w=size.width
+ val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{textSize=11.dp.toPx();textAlign=android.graphics.Paint.Align.CENTER}
+ scores.forEachIndexed{i,v->
+  if(v>.025f&&i in levels.indices&&i in bandHz.indices){
+   val hz=bandHz[i]
+   val x=if(logAxis)(log10(hz/20.0)/3*w).toFloat() else (i+.5f)*w/31
+   val color=when{v>=.85f->Color(0xFFEF4444);v>=.60f->Color(0xFFF97316);else->Color(0xFFEAB308)}
+   val strong=v>=.35f
+   val y=if(strong)(h*(1-((levels[i]-floor)/(-floor)).coerceIn(0f,1f))).coerceIn(24.dp.toPx().coerceAtMost(h),h) else h-h*.24f*v
+   drawLine(color,Offset(x,h),Offset(x,y),if(strong)2.dp.toPx() else 1.5.dp.toPx())
+   if(strong){
+    val label=if(hz>=1000)String.format(Locale.US,"%g kHz",hz/1000.0).replace(Regex("0+ kHz$")," kHz").replace(". kHz"," kHz") else "$hz Hz"
+    val bw=(paint.measureText(label)+12.dp.toPx()).coerceAtMost(w)
+    val cx=x.coerceIn(bw/2,w-bw/2)
+    val bh=19.dp.toPx()
+    drawRoundRect(color,Offset(cx-bw/2,(y-bh).coerceAtLeast(0f)),Size(bw,bh),androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
+    paint.color=if(v>=.60f)android.graphics.Color.WHITE else android.graphics.Color.BLACK
+    drawContext.canvas.nativeCanvas.drawText(label,cx,(y-bh).coerceAtLeast(0f)+14.dp.toPx(),paint)
+   }
+  }
  }
 }
