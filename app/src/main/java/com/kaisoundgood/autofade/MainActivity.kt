@@ -71,6 +71,13 @@ class MainActivity : ComponentActivity() {
   val prefs = getSharedPreferences("fade_settings", MODE_PRIVATE)
   val audio = getSystemService(AudioManager::class.java)
   setContent {
+   var animatedLogo by remember { mutableStateOf(prefs.getBoolean("animated_logo",true)) }
+   var logoRevision by remember { mutableIntStateOf(0) }
+   val logoFile=java.io.File(filesDir,"kai_logo.gif")
+   val logoPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+    if(uri!=null){runCatching{contentResolver.openInputStream(uri)?.use{input->logoFile.outputStream().use{input.copyTo(it)}}};logoRevision++}
+   }
+   LaunchedEffect(animatedLogo){prefs.edit().putBoolean("animated_logo",animatedLogo).apply()}
    var bandSchedule by remember { mutableStateOf(prefs.getString("band_schedule",DEFAULT_BANDS) ?: DEFAULT_BANDS) }
    var bandEditor by remember { mutableStateOf(false) }
    var bandDraft by remember { mutableStateOf("") }
@@ -199,6 +206,8 @@ class MainActivity : ComponentActivity() {
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fadeFlash,onCheckedChange={fadeFlash=it;prefs.edit().putBoolean("fade_flash",it).apply()});Text("Fade Flash")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=playingFlash,onCheckedChange={playingFlash=it});Text("Playing Flash")}
         TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={resetConfirm=true}){Text("คืนค่าเริ่มต้นของแอป",color=Color(0xFFFFBB64))}
+        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=animatedLogo,onCheckedChange={animatedLogo=it});Text("Animated Logo")}
+        TextButton(onClick={logoPicker.launch(arrayOf("image/gif"))}){Text("เลือกไฟล์ GIF โลโก้")}
         TextButton(onClick={bandDraft=bandSchedule;options=false;bandEditor=true}){Text("แก้ไขตารางวง / Live Band Schedule")}
         Text("Screen Alert Settings",fontWeight=FontWeight.Bold)
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=alertEnabled,onCheckedChange={alertEnabled=it});Text("เปิดการแจ้งเตือนด้วยแสง")}
@@ -267,8 +276,12 @@ class MainActivity : ComponentActivity() {
        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(space)) {
         Box(Modifier.fillMaxWidth().height(if(compact || rtaPage) 54.dp else 76.dp)) {
          Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
+          if(logoFile.exists() && logoRevision>=0 && android.os.Build.VERSION.SDK_INT>=28){
+           key(logoRevision,animatedLogo){KaiGifLogo(logoFile,animatedLogo,Modifier.height(if(compact||rtaPage)54.dp else 76.dp).width(150.dp))}
+          }else{
           Text("KAI SOUNDGOOD",style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFF829DBB),Color.White)),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,letterSpacing=1.5.sp,fontSize=if(compact || rtaPage) 26.sp else 38.sp),maxLines=1)
           Text("━━  A U T O  F A D E  ━━",color=Color(0xFF00E5FF),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact || rtaPage) 12.sp else 18.sp)
+          }
          }
          Row(Modifier.align(Alignment.CenterEnd),verticalAlignment=Alignment.CenterVertically) {
           TextButton(onClick={rtaPage=!rtaPage;standby=false}) { Text(if(rtaPage) "HOME" else "+ RTA") }
@@ -1193,4 +1206,17 @@ private fun bandSlots(raw:String,day:String):List<BandSlot>{
  slots.forEach{Text(it.time+"  "+it.name,fontSize=10.sp,color=if(it==active)Color(0xFF36D6BC) else Color.LightGray,maxLines=1)}
  }
  }
+}
+
+@Composable private fun KaiGifLogo(file:java.io.File,animate:Boolean,modifier:Modifier){
+ androidx.compose.ui.viewinterop.AndroidView(modifier=modifier,factory={ctx->
+ android.widget.ImageView(ctx).apply{
+ scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
+ if(android.os.Build.VERSION.SDK_INT>=28){runCatching{
+ val d=android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(file)){decoder,info,_->val w=info.size.width;val h=info.size.height;val ratio=minOf(1f,360f/w);decoder.setTargetSize((w*ratio).toInt().coerceAtLeast(1),(h*ratio).toInt().coerceAtLeast(1))}
+ setImageDrawable(d)
+ if(d is android.graphics.drawable.AnimatedImageDrawable){d.repeatCount=android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE;if(animate)d.start()}
+ }}
+ }
+ },onRelease={view->(view.drawable as? android.graphics.drawable.Animatable)?.stop();view.setImageDrawable(null)})
 }
