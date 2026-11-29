@@ -71,6 +71,10 @@ class MainActivity : ComponentActivity() {
   val prefs = getSharedPreferences("fade_settings", MODE_PRIVATE)
   val audio = getSystemService(AudioManager::class.java)
   setContent {
+   var bandSchedule by remember { mutableStateOf(prefs.getString("band_schedule",DEFAULT_BANDS) ?: DEFAULT_BANDS) }
+   var bandEditor by remember { mutableStateOf(false) }
+   var bandDraft by remember { mutableStateOf("") }
+   LaunchedEffect(bandSchedule){prefs.edit().putString("band_schedule",bandSchedule).apply()}
    var clockStyle by remember { mutableIntStateOf(prefs.getInt("clock_style",0)) }
    var fadeSeconds by remember { mutableIntStateOf(prefs.getInt("shortcut_seconds",5)) }
    var shortcutJob by remember { mutableStateOf<Job?>(null) }
@@ -189,11 +193,13 @@ class MainActivity : ComponentActivity() {
       Text("Shutdown ยังไม่ยืนยันจากเครื่องจริง",fontSize=12.sp)
     }},confirmButton={TextButton(onClick={timerSettings=false}){Text("เสร็จสิ้น")}})
     if(resetConfirm) AlertDialog(onDismissRequest={resetConfirm=false},title={Text("คืนค่าเริ่มต้น")},text={Text("ล้างการตั้งค่าแอปเท่านั้น ไม่เปลี่ยนค่า EQ บน M32")},confirmButton={TextButton(onClick={if(armedAt==0L&&!shortcutActive){prefs.edit().clear().putBoolean("setup_done",true).commit();getSharedPreferences("rta_settings",MODE_PRIVATE).edit().clear().commit();recreate()};resetConfirm=false}){Text("รีเซ็ต")}},dismissButton={TextButton(onClick={resetConfirm=false}){Text("ยกเลิก")}})
+    if(bandEditor) AlertDialog(onDismissRequest={bandEditor=false},title={Text("Live Band Schedule")},text={OutlinedTextField(value=bandDraft,onValueChange={bandDraft=it},modifier=Modifier.fillMaxWidth().height(300.dp),label={Text("ตารางวงรายสัปดาห์")})},confirmButton={TextButton(onClick={bandSchedule=bandDraft;bandEditor=false}){Text("บันทึก")}},dismissButton={TextButton(onClick={bandEditor=false}){Text("ยกเลิก")}})
     if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fbFlash,onCheckedChange={fbFlash=it;prefs.edit().putBoolean("fb_flash",it).apply()});Text("FB Flash")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fadeFlash,onCheckedChange={fadeFlash=it;prefs.edit().putBoolean("fade_flash",it).apply()});Text("Fade Flash")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=playingFlash,onCheckedChange={playingFlash=it});Text("Playing Flash")}
         TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={resetConfirm=true}){Text("คืนค่าเริ่มต้นของแอป",color=Color(0xFFFFBB64))}
+        TextButton(onClick={bandDraft=bandSchedule;options=false;bandEditor=true}){Text("แก้ไขตารางวง / Live Band Schedule")}
         Text("Screen Alert Settings",fontWeight=FontWeight.Bold)
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=alertEnabled,onCheckedChange={alertEnabled=it});Text("เปิดการแจ้งเตือนด้วยแสง")}
         Text("Color Mode")
@@ -273,6 +279,9 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxWidth().then(if(rtaPage) Modifier.height((clockSize*1.5f+26f).dp) else Modifier.weight(1f)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
          val tint=when(clockStyle){0->Color(0xFF70E8FF);1->Color(0xFF36D6BC);2->Color.White;else->Color(0xFFE4F5FF)}
          Box(Modifier.fillMaxWidth().then(if(clockStyle==0) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF0D1522),Color.Black)),RoundedCornerShape(24.dp)).border(1.dp,Color(0xFF26384B),RoundedCornerShape(24.dp)) else Modifier).padding(4.dp),contentAlignment=Alignment.Center) {
+          Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+          BandSchedulePanel(bandSchedule,clock,false,Modifier.weight(1f))
+          Box(Modifier.weight(1.4f),contentAlignment=Alignment.Center){
           if(clockStyle==0) BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
            val density=androidx.compose.ui.platform.LocalDensity.current
            val fs=with(density) { minOf(maxWidth.value*.183f,clockSize*1.05f).dp.toSp() }
@@ -284,6 +293,9 @@ class MainActivity : ComponentActivity() {
             Text(part,Modifier.background(Color(0xFF202A38),RoundedCornerShape(8.dp)).padding(horizontal=4.dp),fontSize=(clockSize*.82f).sp,fontWeight=FontWeight.Black,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,color=tint,maxLines=1)
            }
           } else Text(clock,fontSize=(clockSize*.82f).sp,fontWeight=if(clockStyle==2) FontWeight.Light else FontWeight.Black,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,color=tint,maxLines=1,softWrap=false)
+          }
+          BandSchedulePanel(bandSchedule,clock,true,Modifier.weight(1f))
+          }
          }
          Text(thaiDate,fontSize=if(compact) 14.sp else 20.sp,color=Color.LightGray)
          if(standby) {
@@ -808,12 +820,13 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    if(peq){var menu by remember{mutableStateOf(false)};Box{TextButton(onClick={menu=true}){Text("Mix $mixBus")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){(1..16).forEach{n->DropdownMenuItem(text={Text("Mix $n")},onClick={mixBus=n;confirmed=false;writeWanted=false;peqLive=false;menu=false})}}}}
    Text(if(geq)"Rack "+rack+" "+if(bank==0)"A" else "B" else mode.name,fontSize=12.sp)
    Spacer(Modifier.width(8.dp))
-   OffsetKnob(offset){offset=it}
+   OffsetKnob(offset,label="RTA"){offset=it}
+   OffsetKnob(fbGain,label="FB",minimum=-20f,maximum=60f,tint=Color(0xFFFFD54F)){fbGain=it}
+   OffsetKnob(fbHeight*100,label="Height",minimum=10f,maximum=100f,tint=Color(0xFFFF9800),unit="%"){fbHeight=it/100f}
    TextButton(onClick={peakMenu=true}){Text("Peak: "+peakLabels[peakTimes.indexOf(peakHold)],fontSize=11.sp)}
    TextButton(onClick={syncRequest++}){Text("Sync",fontSize=11.sp)}
    TextButton(onClick={fbEnabled=!fbEnabled}){Text(if(fbEnabled)"FB "+fbBands.size else "FB OFF",color=if(fbEnabled)Color.Yellow else Color.Gray,fontSize=11.sp)}
    TextButton(onClick={onFbFlash(!fbFlash)}){Text(if(fbFlash)"FLASH ON" else "FLASH OFF",fontSize=10.sp)}
-   OffsetKnob(fbGain,label="FB",minimum=-20f,maximum=60f,tint=Color(0xFFFFD54F)){fbGain=it}
    TextButton(enabled=mixer&&(if(peq)peqLive else online&&gains!=null),onClick={writeWanted=!writeWanted;confirmed=writeWanted}){Text(if(confirmed)"WRITE ON" else "LOCK",color=if(confirmed)Color(0xFF36D6BC) else Color(0xFFFFBB64),fontSize=11.sp)}
    Text(eqStatus,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
    Text(status,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
@@ -945,7 +958,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  if(selected>=0){val value=if(dragBand>=0)dragValue else gains[selected];Text(String.format(Locale.US,"%s Hz / %+.1f dB",bandHz[selected],value),Modifier.align(Alignment.TopCenter).background(Color(0xEE101923),RoundedCornerShape(6.dp)).padding(8.dp),color=Color.White,fontSize=14.sp)}
  }
 }
-@Composable private fun OffsetKnob(value:Float,label:String="Offset",minimum:Float=-10f,maximum:Float=60f,tint:Color=Color(0xFF36D6BC),onChange:(Float)->Unit){
+@Composable private fun OffsetKnob(value:Float,label:String="Offset",minimum:Float=-10f,maximum:Float=60f,tint:Color=Color(0xFF36D6BC),unit:String=" dB",onChange:(Float)->Unit){
  val current by rememberUpdatedState(value)
  val callback by rememberUpdatedState(onChange)
  Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.width(62.dp)){
@@ -956,7 +969,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
   val a=(135f+270f*((value-minimum)/(maximum-minimum)))*PI/180
   drawLine(Color.White,center,Offset(center.x+cos(a).toFloat()*radius*.8f,center.y+sin(a).toFloat()*radius*.8f),2.dp.toPx())
  }
- Text(label+" "+value.toInt()+" dB",fontSize=9.sp,maxLines=1)
+ Text(label+" "+value.toInt()+unit,fontSize=9.sp,maxLines=1)
  }
 }
 
@@ -1106,5 +1119,78 @@ private fun DrawScope.drawFbMarkers(scores:List<Float>,levels:List<Float>,floor:
     drawContext.canvas.nativeCanvas.drawText(label,cx,(y-bh).coerceAtLeast(0f)+14.dp.toPx(),paint)
    }
   }
+ }
+}
+
+private const val DEFAULT_BANDS = """อา
+22.30-00.00 2017
+00.30-02.00 All My Eye
+02.30-04.00 Volume 9
+
+จ
+22.30-00.00 Upper
+00.30-02.00 Whats up
+02.30-04.00 Downtown
+
+อ
+20.30-22.00 โฟลค
+22.30-00.00 Whats up
+00.30-02.00 All MyEye
+02.30-04.00 Men 4 Rent
+
+พ
+22.30-00.00 Ada
+00.30-02.00 Donut
+02.30-04.00 Absolute
+
+พฤ
+22.30-00.00 Acacias
+00.30-02.00 Nine
+02.30-04.00 2017
+
+ศ
+22.30-00.00 Donut
+00.30-02.00 Men 4 Rent
+02.30-04.00 All Night
+
+ส
+22.30-00.00 Impirate
+00.30-02.00 Nine
+02.30-04.00 Eazypass"""
+private data class BandSlot(val time:String,val name:String,val start:Int,val end:Int)
+private fun bandSlots(raw:String,day:String):List<BandSlot>{
+ var section=""
+ val result=mutableListOf<BandSlot>()
+ val pattern=Regex("""^(\d{1,2})[.:](\d{2})\s*[-–]\s*(\d{1,2})[.:](\d{2})\s+(.+)$""")
+ raw.lines().forEach{line->
+ val t=line.trim()
+ if(t in listOf("อา","จ","อ","พ","พฤ","ศ","ส"))section=t
+ else if(section==day){pattern.matchEntire(t)?.let{m->
+ val (a,b,c,d,name)=m.destructured
+ fun minute(h:String,n:String):Int{val v=h.toInt()*60+n.toInt();return if(v<720)v+1440 else v}
+ val start=minute(a,b);val end=minute(c,d)
+ if(end>start)result.add(BandSlot("$a.$b-$c.$d",name.trim(),start,end))
+ }}
+ }
+ return result.sortedBy{it.start}
+}
+@Composable private fun BandSchedulePanel(raw:String,clock:String,current:Boolean,modifier:Modifier){
+ val cal=Calendar.getInstance()
+ val minute=cal.get(Calendar.HOUR_OF_DAY)*60+cal.get(Calendar.MINUTE)
+ if(minute<720)cal.add(Calendar.DAY_OF_YEAR,-1)
+ val day=listOf("อา","จ","อ","พ","พฤ","ศ","ส")[cal.get(Calendar.DAY_OF_WEEK)-1]
+ val slots=remember(raw,day){bandSlots(raw,day)}
+ val now=if(minute<720)minute+1440 else minute
+ val active=slots.firstOrNull{now>=it.start&&now<it.end}
+ Column(modifier.padding(horizontal=6.dp),horizontalAlignment=if(current)Alignment.CenterHorizontally else Alignment.Start){
+ if(current){
+ Text("ON STAGE",fontSize=10.sp,color=Color.Gray)
+ val pulse=clock.takeLast(2).toIntOrNull()?.rem(2)==0
+ Text(active?.name?:"พัก / ยังไม่ถึงเวลา",color=if(active!=null)Color(0xFF36D6BC).copy(alpha=if(pulse)1f else .45f) else Color.Gray,fontSize=18.sp,fontWeight=FontWeight.Bold,maxLines=1)
+ active?.let{Text(it.time,fontSize=10.sp,color=Color.LightGray)}
+ }else{
+ Text("LINE UP · $day",fontSize=10.sp,color=Color.Gray)
+ slots.forEach{Text(it.time+"  "+it.name,fontSize=10.sp,color=if(it==active)Color(0xFF36D6BC) else Color.LightGray,maxLines=1)}
+ }
  }
 }
