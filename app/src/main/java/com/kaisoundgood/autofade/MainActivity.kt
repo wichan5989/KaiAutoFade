@@ -789,7 +789,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    if(!fbEnabled){fbBands=emptyList();fbStrength=List(31){0f};break}
    val now=android.os.SystemClock.elapsedRealtime()
    val raw=fbRaw
-   if(now-fbAt>500){scores.fill(0f);fbBands=emptyList();fbStrength=scores.toList();held.fill(0)}
+   if(now-fbAt>500){if(scores.any{it!=0f}||fbBands.isNotEmpty()){scores.fill(0f);fbBands=emptyList();fbStrength=scores.toList();held.fill(0)}}
    else if(fbAt!=lastFrame&&raw.size>=31){
     lastFrame=fbAt
     val target=FloatArray(31)
@@ -836,16 +836,19 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
      }
     } }
     if(mixer) {
+     var retry=0
+     while(isActive){
+      try {
      M32SpectrumProbe(activeIp).use { probe ->
       var last=0L
       var lastDraw=0L
-      var lastData=0L
+      var lastData=android.os.SystemClock.elapsedRealtime()
       while(isActive) {
        val now=android.os.SystemClock.elapsedRealtime()
        if(now-last>=1000){probe.subscribe();last=now}
        val bins=probe.read()
        if(bins!=null) {
-        lastData=android.os.SystemClock.elapsedRealtime()
+        lastData=android.os.SystemClock.elapsedRealtime();retry=0
         if(lastData-lastDraw<16)continue
         lastDraw=lastData
         val values=bandHz.map { hz ->
@@ -855,7 +858,14 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
          (lo..hi).maxOf { bins[it] }
         }
         publish(values,"M32 "+probe.sourceLabel+" · approximate bands",bins.map{it.toFloat()})
-       } else if(now-lastData>1500 && now-lastDraw>500) {lastDraw=now;withContext(Dispatchers.Main){status="M32 "+probe.sourceLabel+" · waiting for RTA"}}
+       } else if(now-lastData>3000){throw java.io.IOException("RTA timeout")} else if(now-lastData>1500 && now-lastDraw>500) {lastDraw=now;withContext(Dispatchers.Main){status="M32 "+probe.sourceLabel+" · waiting for RTA"}}
+      }
+     }
+      }catch(e:kotlinx.coroutines.CancellationException){throw e}
+      catch(e:Exception){
+       retry=(retry+1).coerceAtMost(6)
+       withContext(Dispatchers.Main){fbRaw=emptyList();fbAt=0L;status="M32 RTA · reconnecting ($retry)"}
+       delay(500L*retry)
       }
      }
     } else if(micGranted) {
