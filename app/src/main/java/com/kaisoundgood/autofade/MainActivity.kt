@@ -589,6 +589,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var gains by remember(rack,bank,activeIp) { mutableStateOf<List<Float>?>(null) }
  var online by remember(rack,bank,activeIp) { mutableStateOf(false) }
  var fbEnabled by remember { mutableStateOf(false) }
+ var fbGain by remember { mutableFloatStateOf(0f) }
+ val fbGainNow by rememberUpdatedState(fbGain)
  var fbBands by remember { mutableStateOf(emptyList<Int>()) }
  var eqStatus by remember { mutableStateOf("GEQ: Sync required") }
  var pending by remember { mutableStateOf<Pair<Int,Float>?>(null) }
@@ -646,7 +648,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   while(isActive){
    if(!fbEnabled){fbBands=emptyList();break}
    val snapshot=levels
-   for(i in 1..29){val v=snapshot[i];val prominence=v-max(snapshot[i-1],snapshot[i+1]);scores[i]=if(v> -65f && prominence>=7f) (scores[i]+1).coerceAtMost(10) else (scores[i]-2).coerceAtLeast(0)}
+   for(i in 1..29){val v=snapshot[i];val gain=fbGainNow;val prominence=v-max(snapshot[i-1],snapshot[i+1]);scores[i]=if(v+gain> -65f && prominence>=7f) (scores[i]+1).coerceAtMost(10) else (scores[i]-2).coerceAtLeast(0)}
    fbBands=(1..29).filter{scores[it]>=5}.sortedByDescending{scores[it]}.take(5)
    delay(100)
   }
@@ -716,7 +718,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    OffsetKnob(offset){offset=it}
    TextButton(onClick={peakMenu=true}){Text("Peak: "+peakLabels[peakTimes.indexOf(peakHold)],fontSize=11.sp)}
    TextButton(onClick={syncRequest++}){Text("Sync",fontSize=11.sp)}
-   TextButton(onClick={fbEnabled=!fbEnabled}){Text("FB",color=if(fbEnabled)Color.Yellow else Color.Gray,fontSize=11.sp)}
+   TextButton(onClick={fbEnabled=!fbEnabled}){Text(if(fbEnabled)"FB "+fbBands.size else "FB OFF",color=if(fbEnabled)Color.Yellow else Color.Gray,fontSize=11.sp)}
+   OffsetKnob(fbGain,label="FB",minimum=-20f,maximum=60f,tint=Color(0xFFFFD54F)){fbGain=it}
    TextButton(enabled=online&&gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "LOCK",color=if(confirmed)Color(0xFF36D6BC) else Color(0xFFFFBB64),fontSize=11.sp)}
    Text(eqStatus,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
    Text(status,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
@@ -840,18 +843,18 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  if(selected>=0){val value=if(dragBand>=0)dragValue else gains[selected];Text(String.format(Locale.US,"%s Hz / %+.1f dB",bandHz[selected],value),Modifier.align(Alignment.TopCenter).background(Color(0xEE101923),RoundedCornerShape(6.dp)).padding(8.dp),color=Color.White,fontSize=14.sp)}
  }
 }
-@Composable private fun OffsetKnob(value:Float,onChange:(Float)->Unit){
+@Composable private fun OffsetKnob(value:Float,label:String="Offset",minimum:Float=-10f,maximum:Float=60f,tint:Color=Color(0xFF36D6BC),onChange:(Float)->Unit){
  val current by rememberUpdatedState(value)
  val callback by rememberUpdatedState(onChange)
  Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.width(62.dp)){
- Canvas(Modifier.size(34.dp).pointerInput(Unit){var v=0f;detectDragGestures(onDragStart={v=current}){change,delta->v=(v+(delta.x-delta.y)*.35f).coerceIn(-10f,60f);callback(v);change.consume()}}){
+ Canvas(Modifier.size(34.dp).pointerInput(minimum,maximum){var v=0f;detectDragGestures(onDragStart={v=current}){change,delta->v=(v+(delta.x-delta.y)*.35f).coerceIn(minimum,maximum);callback(v);change.consume()}}){
   val radius=size.minDimension*.43f
   drawCircle(Color(0xFF303A46),radius)
-  drawArc(Color(0xFF36D6BC),135f,270f*((value+10f)/70f),false,topLeft=Offset(center.x-radius,center.y-radius),size=Size(radius*2,radius*2),style=Stroke(2.dp.toPx()))
-  val a=(135f+270f*((value+10f)/70f))*PI/180
+  drawArc(tint,135f,270f*((value-minimum)/(maximum-minimum)),false,topLeft=Offset(center.x-radius,center.y-radius),size=Size(radius*2,radius*2),style=Stroke(2.dp.toPx()))
+  val a=(135f+270f*((value-minimum)/(maximum-minimum)))*PI/180
   drawLine(Color.White,center,Offset(center.x+cos(a).toFloat()*radius*.8f,center.y+sin(a).toFloat()*radius*.8f),2.dp.toPx())
  }
- Text("Offset "+value.toInt()+" dB",fontSize=9.sp,maxLines=1)
+ Text(label+" "+value.toInt()+" dB",fontSize=9.sp,maxLines=1)
  }
 }
 
