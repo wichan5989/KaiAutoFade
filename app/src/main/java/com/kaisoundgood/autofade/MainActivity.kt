@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
    var exact by remember { mutableStateOf(false) }
    var notifications by remember { mutableStateOf(false) }
    var adminReady by remember { mutableStateOf(false) }
+   var m32Shutdown by remember { mutableStateOf(prefs.getBoolean("m32_shutdown",true)) }
    var lockAfter by remember { mutableStateOf(prefs.getBoolean("lock",true)) }
    val admin = getSystemService(android.app.admin.DevicePolicyManager::class.java)
    val adminComponent = ComponentName(this, FadeAdmin::class.java)
@@ -150,6 +151,11 @@ class MainActivity : ComponentActivity() {
    }
    MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFF36D6BC), background=Color.Black, surface=Color(0xFF121C29))) {
     if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
+        Row(verticalAlignment=Alignment.CenterVertically) {
+         Checkbox(checked=m32Shutdown,enabled=armedAt==0L,onCheckedChange={m32Shutdown=it;prefs.edit().putBoolean("m32_shutdown",it).apply()})
+         Text("M32 Auto Shutdown • DCA 5 / 5s + 5s")
+        }
+        Text("Shutdown OSC blocked until hardware validation",fontSize=12.sp)
         Text("รูปแบบนาฬิกา")
         listOf("Modern Bold","Digital LED","Minimal","Flip style").forEachIndexed { i,name ->
          Row(verticalAlignment=Alignment.CenterVertically) {
