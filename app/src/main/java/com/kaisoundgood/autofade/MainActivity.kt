@@ -689,6 +689,9 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  LaunchedEffect(writeWanted,online,peqLive,peq,mixer){confirmed=writeWanted&&mixer&&(if(peq)peqLive else online)}
  val eqScope=rememberCoroutineScope()
  var syncRequest by remember { mutableIntStateOf(0) }
+ var geqUndo by remember(rack,bank,activeIp){mutableStateOf(emptyList<Triple<Int,Float,Float>>())}
+ var geqRedo by remember(rack,bank,activeIp){mutableStateOf(emptyList<Triple<Int,Float,Float>>())}
+ var dragBefore by remember(rack,bank,activeIp){mutableStateOf<List<Float>?>(null)}
  var dragActive by remember { mutableStateOf(false) }
  var lastEdit by remember { mutableLongStateOf(0L) }
  val edits=remember(rack,bank,mixer,syncRequest,activeIp){kotlinx.coroutines.channels.Channel<Pair<Int,Float>>(kotlinx.coroutines.channels.Channel.CONFLATED)}
@@ -881,6 +884,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     Row { RtaMode.entries.forEach { m->TextButton(onClick={mode=m;geq=true}){Text((if(mode==m)"● " else "")+m.name,fontSize=10.sp)} } }
     Text(eqStatus)
     Text("GEQ")
+    Row{TextButton(enabled=!peq&&confirmed&&online&&geqUndo.isNotEmpty(),onClick={val e=geqUndo.last();if(gains?.getOrNull(e.first)?.let{kotlin.math.abs(it-e.third)<.2f}==true){lastEdit=android.os.SystemClock.elapsedRealtime();gains=gains?.toMutableList()?.apply{set(e.first,e.second)};edits.trySend(e.first to e.second);geqUndo=geqUndo.dropLast(1);geqRedo=geqRedo+e}else{eqStatus="Undo blocked: mixer value changed"}}){Text("Undo")};TextButton(enabled=!peq&&confirmed&&online&&geqRedo.isNotEmpty(),onClick={val e=geqRedo.last();if(gains?.getOrNull(e.first)?.let{kotlin.math.abs(it-e.second)<.2f}==true){lastEdit=android.os.SystemClock.elapsedRealtime();gains=gains?.toMutableList()?.apply{set(e.first,e.third)};edits.trySend(e.first to e.third);geqRedo=geqRedo.dropLast(1);geqUndo=geqUndo+e}else{eqStatus="Redo blocked: mixer value changed"}}){Text("Redo")}}
     Row { TextButton(onClick={geq=true}){Text("31 Band GEQ")};TextButton(onClick={rack=if(rack==8)1 else rack+1}){Text("Rack "+rack)};TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A" else "B")} }
     Text("Range "+floor.toInt()+" dB")
     Slider(value=floor,onValueChange={floor=it},valueRange=-120f..-30f)
@@ -899,9 +903,10 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbStrength else emptyList(),fbLabels,fbHeight,reference?.map{it+offset},Modifier.fillMaxWidth().weight(1f))
   } else if(geq) {
    val g=gains
-   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbStrength else emptyList(),fbLabels=fbLabels,fbHeight=fbHeight,reference=reference?.map{it+offset},onDragState={dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
+   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbStrength else emptyList(),fbLabels=fbLabels,fbHeight=fbHeight,reference=reference?.map{it+offset},onDragState={if(it){dragBefore=gains?.toList()}else{val before=dragBefore;val after=gains;if(before!=null&&after!=null){val changes=before.indices.filter{kotlin.math.abs(before[it]-after[it])>.01f}.map{Triple(it,before[it],after[it])};if(changes.isNotEmpty()){geqUndo=(geqUndo+changes).takeLast(50);geqRedo=emptyList()}};dragBefore=null};dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
     if(confirmed && online && mixer){
      lastEdit=android.os.SystemClock.elapsedRealtime()
+     if(!dragActive){val old=gains?.getOrNull(i);if(old!=null&&kotlin.math.abs(old-v)>.01f){geqUndo=(geqUndo+Triple(i,old,v)).takeLast(50);geqRedo=emptyList()}}
      gains=gains?.toMutableList()?.apply{set(i,v)}
      edits.trySend(i to v)
     }
@@ -1271,7 +1276,7 @@ private fun bandSlots(raw:String,day:String):List<BandSlot>{
  Text(status,fontSize=11.sp,color=tint,fontWeight=FontWeight.Bold)
  val pulse=clock.takeLast(2).toIntOrNull()?.rem(2)==0
  Text(shown?.name?:"จบการแสดง",color=tint.copy(alpha=if(active!=null&&!pulse).45f else 1f),fontSize=18.sp,fontWeight=FontWeight.Bold,maxLines=1)
- shown?.let{Text(it.time,fontSize=10.sp,color=Color.LightGray)}
+ shown?.let{val remaining=(it.start-now).coerceAtLeast(0);Text(if(active==null&&next!=null)String.format(Locale.US,"ขึ้นใน %02d:%02d",remaining/60,remaining%60) else it.time,fontSize=10.sp,color=Color.LightGray)}
  }else{
  Text("LINE UP · $day",fontSize=10.sp,color=Color.Gray)
  slots.forEach{slot->
