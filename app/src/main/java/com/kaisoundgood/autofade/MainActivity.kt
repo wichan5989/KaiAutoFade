@@ -1230,15 +1230,30 @@ private fun bandSlots(raw:String,day:String):List<BandSlot>{
  val slots=remember(raw,day){bandSlots(raw,day)}
  val now=if(minute<720)minute+1440 else minute
  val active=slots.firstOrNull{now>=it.start&&now<it.end}
+ val next=slots.firstOrNull{it.start>now}
+ val shown=active?:next
+ val green=Color(0xFF36D6BC)
+ val yellow=Color(0xFFFFD54F)
  Column(modifier.padding(horizontal=6.dp),horizontalAlignment=if(current)Alignment.CenterHorizontally else Alignment.Start){
  if(current){
- Text("ON STAGE",fontSize=10.sp,color=Color.Gray)
+ val status=if(active!=null)"SHOW" else if(next!=null)"STANDBY" else "END"
+ val tint=if(active!=null)green else if(next!=null)yellow else Color.Gray
+ Text(status,fontSize=11.sp,color=tint,fontWeight=FontWeight.Bold)
  val pulse=clock.takeLast(2).toIntOrNull()?.rem(2)==0
- Text(active?.name?:"พัก / ยังไม่ถึงเวลา",color=if(active!=null)Color(0xFF36D6BC).copy(alpha=if(pulse)1f else .45f) else Color.Gray,fontSize=18.sp,fontWeight=FontWeight.Bold,maxLines=1)
- active?.let{Text(it.time,fontSize=10.sp,color=Color.LightGray)}
+ Text(shown?.name?:"จบการแสดง",color=tint.copy(alpha=if(active!=null&&!pulse).45f else 1f),fontSize=18.sp,fontWeight=FontWeight.Bold,maxLines=1)
+ shown?.let{Text(it.time,fontSize=10.sp,color=Color.LightGray)}
  }else{
  Text("LINE UP · $day",fontSize=10.sp,color=Color.Gray)
- slots.forEach{Text(it.time+"  "+it.name,fontSize=10.sp,color=if(it==active)Color(0xFF36D6BC) else Color.LightGray,maxLines=1)}
+ slots.forEach{slot->
+ val ended=now>=slot.end
+ val showing=now>=slot.start&&now<slot.end
+ val status=if(ended)"END" else if(showing)"SHOW" else "STANDBY"
+ val tint=if(ended)Color.Gray else if(showing)green else yellow
+ Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+ Text(slot.time+"  "+slot.name,modifier=Modifier.weight(1f),fontSize=10.sp,color=tint,maxLines=1)
+ Text(status,fontSize=9.sp,color=tint,fontWeight=FontWeight.Bold,maxLines=1)
+ }
+ }
  }
  }
 }
