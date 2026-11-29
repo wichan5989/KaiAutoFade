@@ -586,7 +586,10 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var offset by remember { mutableFloatStateOf(20f) }
  var rack by remember { mutableIntStateOf(7) }
  var bank by remember { mutableIntStateOf(0) }
- var gains by remember { mutableStateOf<List<Float>?>(null) }
+ var gains by remember(rack,bank,activeIp) { mutableStateOf<List<Float>?>(null) }
+ var online by remember(rack,bank,activeIp) { mutableStateOf(false) }
+ var fbEnabled by remember { mutableStateOf(false) }
+ var fbBands by remember { mutableStateOf(emptyList<Int>()) }
  var eqStatus by remember { mutableStateOf("GEQ: Sync required") }
  var pending by remember { mutableStateOf<Pair<Int,Float>?>(null) }
  var confirmed by remember { mutableStateOf(false) }
@@ -596,20 +599,21 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var lastEdit by remember { mutableLongStateOf(0L) }
  val edits=remember(rack,bank,mixer,syncRequest,activeIp){kotlinx.coroutines.channels.Channel<Pair<Int,Float>>(kotlinx.coroutines.channels.Channel.CONFLATED)}
  LaunchedEffect(rack,bank,mixer,syncRequest,activeIp){
-  gains=null;confirmed=false;pending=null;dragActive=false;lastEdit=0L
+  online=false;confirmed=false;pending=null;dragActive=false;lastEdit=0L
   if(!mixer){eqStatus="GEQ: select M32";return@LaunchedEffect}
   eqStatus="GEQ: syncing..."
   val r=rack;val b=bank;val host=activeIp
+  var failures=0
   while(isActive){
    if(!dragActive && android.os.SystemClock.elapsedRealtime()-lastEdit>350){
     val started=lastEdit
     val result=withContext(Dispatchers.IO){runCatching{readGeq(r,b,host)}}
     if(!dragActive && started==lastEdit){
-     if(result.isSuccess){gains=result.getOrNull();eqStatus="GEQ LIVE"}
-     else {confirmed=false;gains=null;eqStatus="GEQ offline"}
+     if(result.isSuccess){gains=result.getOrNull();online=true;failures=0;eqStatus="GEQ LIVE"}
+     else {failures++;eqStatus="GEQ HOLD · retry $failures";if(failures>=2){online=false;confirmed=false}}
     }
    }
-   delay(250)
+   delay(if(failures>0)500 else 350)
   }
  }
  LaunchedEffect(edits,confirmed){
@@ -637,6 +641,16 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var levels by remember { mutableStateOf(List(31){-120f}) }
  var history by remember { mutableStateOf(emptyList<List<Float>>()) }
  var status by remember { mutableStateOf("Connecting") }
+ LaunchedEffect(fbEnabled,mixer,activeIp){
+  val scores=IntArray(31)
+  while(isActive){
+   if(!fbEnabled){fbBands=emptyList();break}
+   val snapshot=levels
+   for(i in 1..29){val v=snapshot[i];val prominence=v-max(snapshot[i-1],snapshot[i+1]);scores[i]=if(v> -65f && prominence>=7f) (scores[i]+1).coerceAtMost(10) else (scores[i]-2).coerceAtLeast(0)}
+   fbBands=(1..29).filter{scores[it]>=5}.sortedByDescending{scores[it]}.take(5)
+   delay(100)
+  }
+ }
  val freezeNow by rememberUpdatedState(frozen)
  val secondsNow by rememberUpdatedState(seconds)
  LaunchedEffect(mixer,activeIp,micGranted) {
@@ -699,11 +713,11 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    TextButton(onClick={settingsOpen=true}){Text("⚙ Settings")}
    Text(if(geq)"Rack "+rack+" "+if(bank==0)"A" else "B" else mode.name,fontSize=12.sp)
    Spacer(Modifier.width(8.dp))
-   Text("Offset "+offset.toInt()+" dB",fontSize=11.sp,maxLines=1)
-   Slider(value=offset,onValueChange={offset=it},valueRange=-10f..60f,modifier=Modifier.weight(1f).widthIn(max=180.dp))
+   OffsetKnob(offset){offset=it}
    TextButton(onClick={peakMenu=true}){Text("Peak: "+peakLabels[peakTimes.indexOf(peakHold)],fontSize=11.sp)}
    TextButton(onClick={syncRequest++}){Text("Sync",fontSize=11.sp)}
-   TextButton(enabled=gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "LOCK",color=if(confirmed)Color(0xFF36D6BC) else Color(0xFFFFBB64),fontSize=11.sp)}
+   TextButton(onClick={fbEnabled=!fbEnabled}){Text("FB",color=if(fbEnabled)Color.Yellow else Color.Gray,fontSize=11.sp)}
+   TextButton(enabled=online&&gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "LOCK",color=if(confirmed)Color(0xFF36D6BC) else Color(0xFFFFBB64),fontSize=11.sp)}
    Text(eqStatus,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
    Text(status,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
    TextButton(onClick={frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze")}
@@ -738,8 +752,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   },confirmButton={TextButton(onClick={peakMenu=false}){Text("Close")}})
   if(geq) {
    val g=gains
-   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&g!=null&&mixer,onDragState={dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
-    if(confirmed && mixer){
+   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbBands else emptyList(),onDragState={dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
+    if(confirmed && online && mixer){
      lastEdit=android.os.SystemClock.elapsedRealtime()
      gains=gains?.toMutableList()?.apply{set(i,v)}
      edits.trySend(i to v)
@@ -777,13 +791,13 @@ private fun geqCheck(socket:DatagramSocket,r:Int,b:Int) {
  require(type in listOf("GEQ2","TEQ2","GEQ","TEQ") && (b==0||type.endsWith("2"))){"Not a compatible GEQ"}
 }
 private fun readGeq(r:Int,b:Int,host:String="192.168.0.100"):List<Float> = DatagramSocket().use { socket ->
- socket.connect(InetAddress.getByName(host),10023);socket.soTimeout=350;geqCheck(socket,r,b)
- List(31){i->val p=geqPath(r,b,i);geqSend(socket,p);val(t,buf)=geqReply(socket,p);require(t==",f");val f=buf.float;require(f in 0f..1f);f*30f-15f}
+ socket.connect(InetAddress.getByName(host),10023);socket.soTimeout=500;geqCheck(socket,r,b)
+ List(31){i->val p=geqPath(r,b,i);var value:Float?=null;repeat(3){if(value==null){value=runCatching{geqSend(socket,p);val(t,buf)=geqReply(socket,p);require(t==",f");val f=buf.float;require(f in 0f..1f);f*30f-15f}.getOrNull()}};value?:error("Missing band "+i)}
 }
 private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  socket.connect(InetAddress.getByName("192.168.0.100"),10023);socket.soTimeout=350;geqCheck(socket,r,b);geqSend(socket,geqPath(r,b,i),(v.coerceIn(-15f,15f)+15f)/30f)
 }}
-@Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,mode:RtaMode,history:List<List<Float>>,offset:Float,peakHold:Int,peakReset:Int,mixer:Boolean,modifier:Modifier,enabled:Boolean,onDragState:(Boolean)->Unit,onSet:(Int,Float)->Unit){
+@Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,mode:RtaMode,history:List<List<Float>>,offset:Float,peakHold:Int,peakReset:Int,mixer:Boolean,modifier:Modifier,enabled:Boolean,fbBands:List<Int>,onDragState:(Boolean)->Unit,onSet:(Int,Float)->Unit){
  val dragState by rememberUpdatedState(onDragState)
  val callback by rememberUpdatedState(onSet)
  val currentGains by rememberUpdatedState(gains)
@@ -791,11 +805,13 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  val peakAt=remember(peakHold,peakReset,mixer){LongArray(31)}
  var dragBand by remember { mutableIntStateOf(-1) }
  var dragValue by remember { mutableFloatStateOf(0f) }
- Canvas(modifier.background(Color(0xFF15171A)).pointerInput(enabled){
-  if(enabled) detectTapGestures(onDoubleTap={p->
+ var inspectBand by remember { mutableIntStateOf(-1) }
+ Box(modifier){
+ Canvas(Modifier.fillMaxSize().background(Color(0xFF15171A)).pointerInput(enabled){
+  detectTapGestures(onPress={p->inspectBand=(p.x/size.width*31).toInt().coerceIn(0,30);tryAwaitRelease();inspectBand=-1},onDoubleTap={p->
    val band=(p.x/size.width*31).toInt().coerceIn(0,30)
    val y=size.height*(15f-currentGains[band])/30f
-   if(kotlin.math.abs(p.y-y)<=24.dp.toPx()) callback(band,0f)
+   if(enabled && kotlin.math.abs(p.y-y)<=24.dp.toPx()) callback(band,0f)
   })
  }.pointerInput(enabled){if(enabled){var band=0;var v=0f;detectDragGestures(onDragStart={p->band=(p.x/size.width*31).toInt().coerceIn(0,30);v=(15f-30f*p.y/size.height).coerceIn(-15f,15f);dragBand=band;dragValue=v;dragState(true);callback(band,(v*2).roundToInt()/2f)},onDragEnd={callback(band,(v*2).roundToInt()/2f);dragBand=-1;dragState(false)},onDragCancel={dragBand=-1;dragState(false)}){change,_->v=(15f-30f*change.position.y/size.height).coerceIn(-15f,15f);dragValue=v;callback(band,(v*2).roundToInt()/2f);change.consume()}}}){
  val dx=size.width/31;val h=size.height
@@ -813,10 +829,29 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
    val raw=db-offset
    if(raw>=peaks[i] || (peakHold>0 && now-peakAt[i]>=peakHold)){peaks[i]=raw;peakAt[i]=now}
    val y=h*(1-((peaks[i]+offset-floor)/(-floor)).coerceIn(0f,1f))
-   drawLine(Color(0xFFFFCC66),Offset((i+.12f)*dx,y),Offset((i+.88f)*dx,y),2.dp.toPx())
+   drawLine(Color.White,Offset((i+.30f)*dx,y),Offset((i+.70f)*dx,y),1.5.dp.toPx())
   }
  }
+ fbBands.forEach{i->val x=(i+.5f)*dx;val y=h*(1-((levels[i]-floor)/(-floor)).coerceIn(0f,1f));drawLine(Color(0xFFFFD54F),Offset(x,h),Offset(x,y),1.5.dp.toPx())}
  for(j in 0..6){val y=h*j/6;drawLine(Color.Gray.copy(alpha=.35f),Offset(0f,y),Offset(size.width,y))}
  gains.forEachIndexed{i,g->val x=(i+.5f)*dx;val y=h*(15f-(if(i==dragBand)dragValue else g))/30f;drawLine(Color(0xFF090A0B),Offset(x,0f),Offset(x,h),3f);drawRect(Brush.verticalGradient(listOf(Color.LightGray,Color.DarkGray,Color.LightGray),startY=y-8.dp.toPx(),endY=y+8.dp.toPx()),Offset(x-dx*.28f,y-8.dp.toPx()),Size(dx*.56f,16.dp.toPx()))}
  }
+ val selected=if(dragBand>=0)dragBand else inspectBand
+ if(selected>=0){val value=if(dragBand>=0)dragValue else gains[selected];Text(String.format(Locale.US,"%s Hz / %+.1f dB",bandHz[selected],value),Modifier.align(Alignment.TopCenter).background(Color(0xEE101923),RoundedCornerShape(6.dp)).padding(8.dp),color=Color.White,fontSize=14.sp)}
+ }
 }
+@Composable private fun OffsetKnob(value:Float,onChange:(Float)->Unit){
+ val current by rememberUpdatedState(value)
+ val callback by rememberUpdatedState(onChange)
+ Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.width(62.dp)){
+ Canvas(Modifier.size(34.dp).pointerInput(Unit){var v=0f;detectDragGestures(onDragStart={v=current}){change,delta->v=(v+(delta.x-delta.y)*.35f).coerceIn(-10f,60f);callback(v);change.consume()}}){
+  val radius=size.minDimension*.43f
+  drawCircle(Color(0xFF303A46),radius)
+  drawArc(Color(0xFF36D6BC),135f,270f*((value+10f)/70f),false,topLeft=Offset(center.x-radius,center.y-radius),size=Size(radius*2,radius*2),style=Stroke(2.dp.toPx()))
+  val a=(135f+270f*((value+10f)/70f))*PI/180
+  drawLine(Color.White,center,Offset(center.x+cos(a).toFloat()*radius*.8f,center.y+sin(a).toFloat()*radius*.8f),2.dp.toPx())
+ }
+ Text("Offset "+value.toInt()+" dB",fontSize=9.sp,maxLines=1)
+ }
+}
+
