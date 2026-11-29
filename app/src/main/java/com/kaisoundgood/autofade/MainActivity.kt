@@ -81,6 +81,9 @@ class MainActivity : ComponentActivity() {
    var exact by remember { mutableStateOf(false) }
    var notifications by remember { mutableStateOf(false) }
    var adminReady by remember { mutableStateOf(false) }
+   var timerSettings by remember { mutableStateOf(false) }
+   var m32Fade by remember { mutableStateOf(prefs.getBoolean("m32_fade",true)) }
+   var m32Fader by remember { mutableStateOf(prefs.getString("m32_fader","/dca/5/fader") ?: "/dca/5/fader") }
    var m32Shutdown by remember { mutableStateOf(prefs.getBoolean("m32_shutdown",true)) }
    var lockAfter by remember { mutableStateOf(prefs.getBoolean("lock",true)) }
    val admin = getSystemService(android.app.admin.DevicePolicyManager::class.java)
@@ -150,12 +153,19 @@ class MainActivity : ComponentActivity() {
     }
    }
    MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFF36D6BC), background=Color.Black, surface=Color(0xFF121C29))) {
+    if(timerSettings) AlertDialog(onDismissRequest={timerSettings=false},title={Text("ตั้งเวลาปิดเพลง / M32")},text={Column(Modifier.verticalScroll(rememberScrollState())){
+      TextButton(onClick={TimePickerDialog(this@MainActivity,{_,h,m->hour=h;minute=m},hour,minute,true).show()}){Text(String.format(Locale.US,"%02d:%02d",hour,minute))}
+      Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=m32Fade,onCheckedChange={m32Fade=it;prefs.edit().putBoolean("m32_fade",it).apply()});Text("Fade M32 หลังหยุดเพลง")}
+      val choices=(1..8).map{"DCA "+it to "/dca/$it/fader"}+(1..32).map{"CH "+it to "/ch/"+it.toString().padStart(2,'0')+"/mix/fader"}+(1..16).map{"BUS "+it to "/bus/"+it.toString().padStart(2,'0')+"/mix/fader"}+listOf("Main LR" to "/main/st/mix/fader")
+      var expanded by remember { mutableStateOf(false) }
+      Box { OutlinedButton(enabled=m32Fade,onClick={expanded=true}){Text(choices.firstOrNull{it.second==m32Fader}?.first ?: "DCA 5")}
+       DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){choices.forEach{(label,path)->DropdownMenuItem(text={Text(label)},onClick={m32Fader=path;prefs.edit().putString("m32_fader",path).apply();expanded=false})}}
+      }
+      Text("Fade 5 วินาที / รอ 5 วินาที")
+      Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=m32Shutdown,enabled=m32Fade,onCheckedChange={m32Shutdown=it;prefs.edit().putBoolean("m32_shutdown",it).apply()});Text("ขอ Shutdown M32")}
+      Text("Shutdown ยังไม่ยืนยันจากเครื่องจริง",fontSize=12.sp)
+    }},confirmButton={TextButton(onClick={timerSettings=false}){Text("เสร็จสิ้น")}})
     if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
-        Row(verticalAlignment=Alignment.CenterVertically) {
-         Checkbox(checked=m32Shutdown,enabled=armedAt==0L,onCheckedChange={m32Shutdown=it;prefs.edit().putBoolean("m32_shutdown",it).apply()})
-         Text("M32 Auto Shutdown • DCA 5 / 5s + 5s")
-        }
-        Text("Shutdown OSC blocked until hardware validation",fontSize=12.sp)
         Text("รูปแบบนาฬิกา")
         listOf("Modern Bold","Digital LED","Minimal","Flip style").forEachIndexed { i,name ->
          Row(verticalAlignment=Alignment.CenterVertically) {
@@ -253,7 +263,7 @@ class MainActivity : ComponentActivity() {
         }
         if(!standby && rtaPage) {
          Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-          TextButton(enabled=armedAt==0L,onClick={TimePickerDialog(this@MainActivity,{_,h,m->hour=h;minute=m},hour,minute,true).show()}){Text(String.format(Locale.US,"%02d:%02d",hour,minute))}
+          TextButton(enabled=armedAt==0L,onClick={timerSettings=true}){Text(String.format(Locale.US,"%02d:%02d",hour,minute))}
           TextButton(enabled=!shortcutActive,onClick={if(armedAt>0L){startService(Intent(this@MainActivity,FadeService::class.java).setAction("CANCEL"));armedAt=0L;fadeStatus="CANCELLED"}else arm(Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,hour);set(Calendar.MINUTE,minute);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);if(timeInMillis<=System.currentTimeMillis())add(Calendar.DAY_OF_YEAR,1)}.timeInMillis,false)}){Text(if(armedAt>0L)"ยกเลิก Timer" else "เริ่ม Timer")}
           Text(if(armedAt>0L)countdown else "--:--:--",color=Color(0xFFFFBB64),fontSize=14.sp)
           Spacer(Modifier.width(8.dp))
@@ -273,7 +283,7 @@ class MainActivity : ComponentActivity() {
          Column(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF19283D),Color(0xFF080C16),Color(0xFF102035))),RoundedCornerShape(20.dp)).border(1.dp,Color(0xFF356A9B),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
           Text("ตั้งเวลาหยุดเพลง",color=Color.LightGray,fontSize=14.sp)
           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-           OutlinedButton(enabled=armedAt==0L,onClick={TimePickerDialog(this@MainActivity,{_,h,m -> hour=h;minute=m},hour,minute,true).show()}) { Text(String.format(Locale.US,"%02d:%02d",hour,minute),fontSize=20.sp) }
+           OutlinedButton(enabled=armedAt==0L,onClick={timerSettings=true}) { Text(String.format(Locale.US,"%02d:%02d",hour,minute),fontSize=20.sp) }
            Spacer(Modifier.weight(1f))
            Text(if(armedAt>0L) countdown else "--:--:--",fontSize=22.sp,color=Color(0xFFFFBB64),fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
           }
