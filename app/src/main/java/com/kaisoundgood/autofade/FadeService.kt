@@ -21,6 +21,8 @@ class FadeService : Service() {
  @Volatile private var mixerCancelled=false
  private var mixerResult=""
  private var mixerEnabled=false
+ private var mixerShutdown=false
+ private var mixerPath="/dca/5/fader"
  override fun onBind(intent:Intent?)=null
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
   if(intent?.action=="WAKE" && prefs.getLong("active_target",0L)<=0){stopSelf();return START_NOT_STICKY}
@@ -35,8 +37,10 @@ class FadeService : Service() {
   test=request?.getBooleanExtra("test",false) ?: prefs.getBoolean("active_test",false)
   repeat=request?.getBooleanExtra("repeat",false) ?: prefs.getBoolean("active_repeat",false)
   lock=request?.getBooleanExtra("lock",false) ?: prefs.getBoolean("active_lock",false)
-  mixerEnabled=if(request!=null) prefs.getBoolean("m32_shutdown",true) else prefs.getBoolean("active_m32_shutdown",false)
-  prefs.edit().putBoolean("active_m32_shutdown",mixerEnabled).apply()
+  mixerEnabled=if(request!=null) prefs.getBoolean("m32_fade",true) else prefs.getBoolean("active_m32_fade",false)
+  mixerShutdown=if(request!=null) prefs.getBoolean("m32_shutdown",true) else prefs.getBoolean("active_m32_shutdown",false)
+  mixerPath=(prefs.getString(if(request!=null) "m32_fader" else "active_m32_fader","/dca/5/fader") ?: "/dca/5/fader")
+  prefs.edit().putBoolean("active_m32_fade",mixerEnabled).putBoolean("active_m32_shutdown",mixerShutdown).putString("active_m32_fader",mixerPath).apply()
   if(intent==null && prefs.getString("active_status","")=="FADING"){target=0;save("FADE INTERRUPTED");stopSelf();return START_NOT_STICKY}
   wake?.let { if(it.isHeld) it.release() }
   prefs.edit().putBoolean("active_test",test).putBoolean("active_repeat",repeat).putBoolean("active_lock",lock).apply()
@@ -90,7 +94,7 @@ class FadeService : Service() {
       fun field():String{val start=b.position();while(b.hasRemaining()&&b.get()!=0.toByte()){};val end=b.position()-1;b.position((b.position()+3) and -4);return String(p.data,start,end-start)}
       require(field()==path && field()==tag);return b
      }
-     val path="/dca/5/fader"
+     val path=mixerPath
      val start=read(path,",f").float;require(start in 0f..1f)
      val t=SystemClock.elapsedRealtime()
      while(true){
@@ -102,9 +106,14 @@ class FadeService : Service() {
      require(read(path,",f").float<=0.001f)
      Thread.sleep(5000)
      require(read(path,",f").float<=0.001f)
-     require(read("/-stat/lock",",i").int==0)
-     send("/-stat/lock",",i",java.nio.ByteBuffer.allocate(4).putInt(2).array())
-     "DCA5 faded / shutdown requested (unconfirmed)"
+     if(mixerShutdown){
+      val before=read("/-stat/lock",",i").int
+      require(before==0){"M32 lock state $before"}
+      send("/-stat/lock",",i",java.nio.ByteBuffer.allocate(4).putInt(2).array())
+      Thread.sleep(500)
+      val after=runCatching{read("/-stat/lock",",i").int}.getOrNull()
+      "$path faded / shutdown state: "+(after?.toString() ?: "no reply")
+     }else "$path faded / shutdown disabled"
     }
    } catch(e:Exception){"M32 aborted: "+(e.message?:"connection or verification failed")}
    handler.post { if(!mixerCancelled && target==jobTarget){mixerResult=result;finishFade()} }
