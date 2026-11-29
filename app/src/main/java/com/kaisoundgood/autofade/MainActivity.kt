@@ -89,6 +89,9 @@ class MainActivity : ComponentActivity() {
    var fadeFlash by remember { mutableStateOf(prefs.getBoolean("fade_flash",true)) }
    var fbAlert by remember { mutableStateOf(false) }
    var fadeUp by remember { mutableStateOf(false) }
+   var shortcutProgress by remember { mutableIntStateOf(0) }
+   var timerProgress by remember { mutableIntStateOf(0) }
+   var timerStage by remember { mutableStateOf("MUSIC") }
    var shortcutActive by remember { mutableStateOf(false) }
    val scope=rememberCoroutineScope()
    var clock by remember { mutableStateOf("00:00:00") }
@@ -149,6 +152,7 @@ class MainActivity : ComponentActivity() {
     fadeUp=percent>0
     shortcutJob?.cancel()
     shortcutJob=scope.launch {
+     shortcutProgress=0
      shortcutActive=true
      val from=audio.getStreamVolume(AudioManager.STREAM_MUSIC)
      val to=(max*percent/100f).roundToInt()
@@ -156,6 +160,7 @@ class MainActivity : ComponentActivity() {
      try {
       while(true) {
        val p=((android.os.SystemClock.elapsedRealtime()-start)/(fadeSeconds*1000f)).coerceIn(0f,1f)
+       shortcutProgress=(p*100).toInt()
        val next=(from+(to-from)*p*p*(3-2*p)).roundToInt()
        audio.setStreamVolume(AudioManager.STREAM_MUSIC,next,0)
        volume=next.toFloat()
@@ -180,6 +185,8 @@ class MainActivity : ComponentActivity() {
      val target = (now.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0); if(timeInMillis <= now.timeInMillis) add(Calendar.DAY_OF_YEAR,1) }
      lastResult=prefs.getString("last_result","") ?: ""
      armedAt=prefs.getLong("active_target",0L)
+     timerProgress=prefs.getInt("fade_progress",0)
+     timerStage=prefs.getString("fade_stage","MUSIC") ?: "MUSIC"
      fadeStatus=prefs.getString("active_status","IDLE") ?: "IDLE"
      val sec = ((if(armedAt>0L) armedAt else target.timeInMillis)-now.timeInMillis).coerceAtLeast(0L)/1000
      countdown = String.format(Locale.US,"%02d:%02d:%02d",sec/3600,sec/60%60,sec%60)
@@ -358,14 +365,14 @@ class MainActivity : ComponentActivity() {
            Spacer(Modifier.weight(1f))
            Text(if(armedAt>0L) countdown else "--:--:--",fontSize=22.sp,color=Color(0xFFFFBB64),fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
           }
-          Text(if(fadeStatus=="FADING") "กำลังลดเสียง" else if(armedAt>0L) "ตั้งเวลาแล้ว" else "พร้อมตั้งเวลา",fontSize=13.sp)
+          Text(if(shortcutActive) "FADE $shortcutProgress%" else if(fadeStatus=="M32_SEQUENCE") "$timerStage $timerProgress%" else if(fadeStatus=="FADING") "MUSIC $timerProgress%" else if(armedAt>0L) "ตั้งเวลาแล้ว" else "พร้อมตั้งเวลา",fontSize=13.sp)
           Button(enabled=!shortcutActive,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=if(armedAt>0L) Color(0xFF8D3950) else Color(0xFF36D6BC)),onClick={
            if(armedAt>0L){startService(Intent(this@MainActivity,FadeService::class.java).setAction("CANCEL"));armedAt=0L;fadeStatus="CANCELLED"}
            else arm(Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY,hour);set(Calendar.MINUTE,minute);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);if(timeInMillis<=System.currentTimeMillis())add(Calendar.DAY_OF_YEAR,1) }.timeInMillis,false)
           }) { Text(if(armedAt>0L) "ยกเลิก Timer" else "เริ่มตั้งเวลา") }
          }
          Column(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF19283D),Color(0xFF080C16),Color(0xFF102035))),RoundedCornerShape(20.dp)).border(1.dp,Color(0xFF356A9B),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
-          Row(verticalAlignment=Alignment.CenterVertically){ Box(Modifier.weight(1f)){PlayingStrip(source,playing,fadeStatus=="FADING" || shortcutActive,pulse)}; TextButton(enabled=fadeStatus!="FADING",onClick={mediaToggle()}){Text(if(playing)"PAUSE" else "PLAY")} }
+          Row(verticalAlignment=Alignment.CenterVertically){ Box(Modifier.weight(1f)){PlayingStrip(if(shortcutActive)"FADE $shortcutProgress%" else if(fadeStatus=="FADING"||fadeStatus=="M32_SEQUENCE")"$timerStage $timerProgress%" else source,playing,fadeStatus=="FADING" || fadeStatus=="M32_SEQUENCE" || shortcutActive,pulse)}; TextButton(enabled=fadeStatus!="FADING",onClick={mediaToggle()}){Text(if(playing)"PAUSE" else "PLAY")} }
           Text("ระดับเสียง  "+(volume/max*100).toInt()+"%",fontSize=14.sp)
           Slider(enabled=fadeStatus!="FADING" && !shortcutActive,value=volume,onValueChange={volume=it;audio.setStreamVolume(AudioManager.STREAM_MUSIC,it.toInt(),0)},valueRange=0f..max)
           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
