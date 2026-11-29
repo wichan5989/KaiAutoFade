@@ -678,6 +678,9 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var mode by remember { mutableStateOf(runCatching{RtaMode.valueOf(rp.getString("mode","AREA") ?: "AREA")}.getOrDefault(RtaMode.AREA)) }
  var geq by remember { mutableStateOf(rp.getBoolean("geq",true)) }
  var settingsOpen by remember { mutableStateOf(false) }
+ var latencyMs by remember { mutableLongStateOf(-1L) }
+ var latencySamples by remember { mutableStateOf(emptyList<Long>()) }
+
  var averaging by remember { mutableIntStateOf(rp.getInt("averaging",0)) }
  var peakHold by remember { mutableIntStateOf(rp.getInt("peakHold",3000)) }
  var peakMenu by remember { mutableStateOf(false) }
@@ -821,6 +824,23 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  }
  val freezeNow by rememberUpdatedState(frozen)
  val secondsNow by rememberUpdatedState(seconds)
+ LaunchedEffect(settingsOpen,mixer,activeIp){
+  latencyMs=-1L;latencySamples=emptyList()
+  if(!settingsOpen||!mixer)return@LaunchedEffect
+  while(isActive){
+   val sample=withContext(Dispatchers.IO){
+    runCatching{DatagramSocket().use{socket->
+     socket.connect(InetAddress.getByName(activeIp),10023);socket.soTimeout=600
+     val path="/-stat/lock"
+     val start=android.os.SystemClock.elapsedRealtimeNanos()
+     geqSend(socket,path);val(tag,reply)=geqReply(socket,path);require(tag==",i");reply.int
+     (android.os.SystemClock.elapsedRealtimeNanos()-start)/1000000L
+    }}.getOrDefault(-1L)
+   }
+   latencyMs=sample;latencySamples=(latencySamples+sample).takeLast(20)
+   delay(2000)
+  }
+ }
  LaunchedEffect(mixer,activeIp,micGranted) {
   levels=List(31){-120f};history=emptyList();historyBuffer.clear();status="Connecting"
   try {
@@ -935,6 +955,13 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     TextButton(onClick={reference=levels.toList()}){Text("Capture RTA Reference")}
     if(reference!=null)TextButton(onClick={reference=null}){Text("Clear RTA Reference")}
     Text("Connection: "+status+" / "+if(peq){if(peqLive)"PEQ LIVE" else "PEQ HOLD"}else eqStatus)
+    if(mixer){
+     val valid=latencySamples.filter{it>=0}
+     val quality=when{latencySamples.isEmpty()->"Measuring";latencyMs<0->"No reply";latencyMs<=30->"Good";latencyMs<=100->"Moderate";else->"High latency"}
+     Text("OSC RTT: "+(if(latencyMs>=0)"$latencyMs ms" else "—")+" · "+quality)
+     if(latencySamples.isNotEmpty())Text("Avg: "+(if(valid.isEmpty())"—" else "${valid.average().roundToInt()} ms")+" / Timeout: ${latencySamples.count{it<0}}/${latencySamples.size}",fontSize=11.sp)
+    }
+
     Text("FB sensitivity: "+fbSensitivity.toInt()+" dB prominence")
     Slider(value=fbSensitivity,onValueChange={fbSensitivity=it},valueRange=2f..12f)
     Text("Averaging")
