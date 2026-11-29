@@ -82,6 +82,13 @@ class MainActivity : ComponentActivity() {
    var clock by remember { mutableStateOf("00:00:00") }
    var thaiDate by remember { mutableStateOf("") }
    var resetConfirm by remember { mutableStateOf(false) }
+   var alertEnabled by remember { mutableStateOf(prefs.getBoolean("alert_enabled",true)) }
+   var alertWidth by remember { mutableFloatStateOf(prefs.getFloat("alert_width",4f)) }
+   var alertSpeed by remember { mutableFloatStateOf(prefs.getFloat("alert_speed",1f)) }
+   var alertBrightness by remember { mutableFloatStateOf(prefs.getFloat("alert_brightness",.55f)) }
+   var alertStyle by remember { mutableIntStateOf(prefs.getInt("alert_style",0)) }
+   var alertPosition by remember { mutableIntStateOf(prefs.getInt("alert_position",0)) }
+   LaunchedEffect(alertEnabled,alertWidth,alertSpeed,alertBrightness,alertStyle,alertPosition){prefs.edit().putBoolean("alert_enabled",alertEnabled).putFloat("alert_width",alertWidth).putFloat("alert_speed",alertSpeed).putFloat("alert_brightness",alertBrightness).putInt("alert_style",alertStyle).putInt("alert_position",alertPosition).apply()}
    var playingFlash by remember { mutableStateOf(prefs.getBoolean("playing_flash",true)) }
    var options by remember { mutableStateOf(false) }
    var rtaPage by remember { mutableStateOf(prefs.getBoolean("rta_page",false)) }
@@ -182,6 +189,18 @@ class MainActivity : ComponentActivity() {
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fadeFlash,onCheckedChange={fadeFlash=it;prefs.edit().putBoolean("fade_flash",it).apply()});Text("Fade Flash")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=playingFlash,onCheckedChange={playingFlash=it});Text("Playing Flash")}
         TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={resetConfirm=true}){Text("คืนค่าเริ่มต้นของแอป",color=Color(0xFFFFBB64))}
+        Text("Screen Alert Settings",fontWeight=FontWeight.Bold)
+        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=alertEnabled,onCheckedChange={alertEnabled=it});Text("เปิดการแจ้งเตือนด้วยแสง")}
+        Text("ขนาดเส้น "+alertWidth.toInt()+" dp")
+        Slider(value=alertWidth,onValueChange={alertWidth=it},valueRange=1f..12f)
+        Text(String.format(Locale.US,"ความถี่ %.1f Hz",alertSpeed))
+        Slider(value=alertSpeed,onValueChange={alertSpeed=it},valueRange=.25f..2f)
+        Text("ความสว่าง "+(alertBrightness*100).toInt()+"%")
+        Slider(value=alertBrightness,onValueChange={alertBrightness=it},valueRange=.1f..1f)
+        Text("รูปแบบ")
+        listOf("ไล่แสงนุ่ม","เส้นคงที่","ไล่แสงพร้อมขอบเรือง").forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=alertStyle==i,onClick={alertStyle=i});Text(label)}}
+        Text("ตำแหน่ง")
+        listOf("รอบจอ","ด้านบน","ด้านล่าง","ซ้ายและขวา","มุมทั้งสี่").forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=alertPosition==i,onClick={alertPosition=i});Text(label)}}
         Text("รูปแบบนาฬิกา")
         listOf("Modern Bold","Digital LED","Minimal","Flip style").forEachIndexed { i,name ->
          Row(verticalAlignment=Alignment.CenterVertically) {
@@ -327,7 +346,7 @@ class MainActivity : ComponentActivity() {
      }
     }
     val alertColor=when{fadeFlash&&fadeStatus=="M32_SEQUENCE"->Color(0xFFFF9800);fadeFlash&&fadeStatus=="FADING"->Color.Red;fadeFlash&&shortcutActive->if(fadeUp)Color(0xFF36D6BC) else Color.Red;fbFlash&&fbAlert&&rtaPage&&!standby->Color.Yellow;playingFlash&&playing->Color(0xFF36D65A);else->null}
-    alertColor?.let{ScreenPulse(it)}
+    if(alertEnabled)alertColor?.let{ScreenPulse(it,alertWidth,if(shortcutActive||fadeStatus=="FADING"||fadeStatus=="M32_SEQUENCE") (alertSpeed*1.5f).coerceAtMost(2f) else alertSpeed,alertBrightness,alertStyle,alertPosition)}
     }
 
    }
@@ -1010,8 +1029,17 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  }
 }
 
-@Composable private fun ScreenPulse(color:Color){
+@Composable private fun ScreenPulse(color:Color,width:Float,speed:Float,brightness:Float,style:Int,position:Int){
  val transition=androidx.compose.animation.core.rememberInfiniteTransition(label="screen alert")
- val alpha by transition.animateFloat(initialValue=.12f,targetValue=.8f,animationSpec=androidx.compose.animation.core.infiniteRepeatable(animation=androidx.compose.animation.core.tween(300),repeatMode=androidx.compose.animation.core.RepeatMode.Reverse),label="alert")
- Canvas(Modifier.fillMaxSize()){drawRect(color.copy(alpha=alpha),style=Stroke(8.dp.toPx()));drawRect(color.copy(alpha=alpha*.16f),style=Stroke(22.dp.toPx()))}
+ val alpha by transition.animateFloat(initialValue=.15f,targetValue=1f,animationSpec=androidx.compose.animation.core.infiniteRepeatable(animation=androidx.compose.animation.core.tween((500f/speed.coerceIn(.25f,2f)).toInt()),repeatMode=androidx.compose.animation.core.RepeatMode.Reverse),label="alert")
+ Canvas(Modifier.fillMaxSize()){
+  val c=color.copy(alpha=brightness*(if(style==1)1f else alpha))
+  val w=width.dp.toPx()
+  val x=w/2;val y=w/2;val right=size.width-x;val bottom=size.height-y
+  fun edge(a:Offset,b:Offset){if(style==2)drawLine(c.copy(alpha=c.alpha*.18f),a,b,w*2.5f);drawLine(c,a,b,w)}
+  if(position==0||position==1)edge(Offset(x,y),Offset(right,y))
+  if(position==0||position==2)edge(Offset(x,bottom),Offset(right,bottom))
+  if(position==0||position==3){edge(Offset(x,y),Offset(x,bottom));edge(Offset(right,y),Offset(right,bottom))}
+  if(position==4){val l=24.dp.toPx();for(xx in listOf(x,right))for(yy in listOf(y,bottom)){edge(Offset(xx,yy),Offset(xx+if(xx==x)l else -l,yy));edge(Offset(xx,yy),Offset(xx,yy+if(yy==y)l else -l))}}
+ }
 }
