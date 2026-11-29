@@ -671,6 +671,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var fbSensitivity by remember { mutableFloatStateOf(rp.getFloat("fbSensitivity",7f)) }
  val fbSensitivityNow by rememberUpdatedState(fbSensitivity)
  var peq by remember { mutableStateOf(rp.getBoolean("peq",false)) }
+ var peqHistoryRequest by remember { mutableIntStateOf(0) }
+ var peqHistoryAction by remember { mutableIntStateOf(0) }
  var peqLive by remember { mutableStateOf(false) }
  var mixBus by remember { mutableIntStateOf(rp.getInt("mixBus",1)) }
  var fbGain by remember { mutableFloatStateOf(rp.getFloat("fbGain",0f)) }
@@ -883,6 +885,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     Text("Style")
     Row { RtaMode.entries.forEach { m->TextButton(onClick={mode=m;geq=true}){Text((if(mode==m)"● " else "")+m.name,fontSize=10.sp)} } }
     Text(eqStatus)
+    if(peq) Row{TextButton(enabled=confirmed&&peqLive,onClick={peqHistoryAction=-1;peqHistoryRequest++}){Text("PEQ Undo")};TextButton(enabled=confirmed&&peqLive,onClick={peqHistoryAction=1;peqHistoryRequest++}){Text("PEQ Redo")}}
     Text("GEQ")
     Row{TextButton(enabled=!peq&&confirmed&&online&&geqUndo.isNotEmpty(),onClick={val e=geqUndo.last();if(gains?.getOrNull(e.first)?.let{kotlin.math.abs(it-e.third)<.2f}==true){lastEdit=android.os.SystemClock.elapsedRealtime();gains=gains?.toMutableList()?.apply{set(e.first,e.second)};edits.trySend(e.first to e.second);geqUndo=geqUndo.dropLast(1);geqRedo=geqRedo+e}else{eqStatus="Undo blocked: mixer value changed"}}){Text("Undo")};TextButton(enabled=!peq&&confirmed&&online&&geqRedo.isNotEmpty(),onClick={val e=geqRedo.last();if(gains?.getOrNull(e.first)?.let{kotlin.math.abs(it-e.second)<.2f}==true){lastEdit=android.os.SystemClock.elapsedRealtime();gains=gains?.toMutableList()?.apply{set(e.first,e.third)};edits.trySend(e.first to e.third);geqRedo=geqRedo.dropLast(1);geqUndo=geqUndo+e}else{eqStatus="Redo blocked: mixer value changed"}}){Text("Redo")}}
     Row { TextButton(onClick={geq=true}){Text("31 Band GEQ")};TextButton(onClick={rack=if(rack==8)1 else rack+1}){Text("Rack "+rack)};TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A" else "B")} }
@@ -900,7 +903,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    }
   },confirmButton={TextButton(onClick={peakMenu=false}){Text("Close")}})
   if(peq){
-   PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbStrength else emptyList(),fbLabels,fbHeight,reference?.map{it+offset},Modifier.fillMaxWidth().weight(1f))
+   PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbStrength else emptyList(),fbLabels,fbHeight,reference?.map{it+offset},peqHistoryRequest,peqHistoryAction,Modifier.fillMaxWidth().weight(1f))
   } else if(geq) {
    val g=gains
    GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbStrength else emptyList(),fbLabels=fbLabels,fbHeight=fbHeight,reference=reference?.map{it+offset},onDragState={if(it){dragBefore=gains?.toList()}else{val before=dragBefore;val after=gains;if(before!=null&&after!=null){val changes=before.indices.filter{kotlin.math.abs(before[it]-after[it])>.01f}.map{Triple(it,before[it],after[it])};if(changes.isNotEmpty()){geqUndo=(geqUndo+changes).takeLast(50);geqRedo=emptyList()}};dragBefore=null};dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
@@ -1010,7 +1013,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
 }
 
 
-@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,unlocked:Boolean,onLock:()->Unit,onLive:(Boolean)->Unit,levels:List<Float>,floor:Float,offset:Float,peakHold:Int,peakReset:Int,fb:List<Float>,fbLabels:Boolean,fbHeight:Float,reference:List<Float>?,modifier:Modifier){
+@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,unlocked:Boolean,onLock:()->Unit,onLive:(Boolean)->Unit,levels:List<Float>,floor:Float,offset:Float,peakHold:Int,peakReset:Int,fb:List<Float>,fbLabels:Boolean,fbHeight:Float,reference:List<Float>?,historyRequest:Int,historyAction:Int,modifier:Modifier){
  val peaks=remember(peakHold,peakReset,mixer,host){FloatArray(31){Float.NEGATIVE_INFINITY}}
  val peakAt=remember(peakHold,peakReset,mixer,host){LongArray(31)}
  val root=String.format(Locale.US,"/bus/%02d/eq",bus)
@@ -1054,6 +1057,26 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  }
  var tapAt by remember(host,bus,unlocked,live){mutableLongStateOf(0L)}
  var tapBand by remember(host,bus,unlocked,live){mutableIntStateOf(-1)}
+ var undo by remember(host,bus){mutableStateOf(emptyList<Triple<Int,List<Float>,List<Float>>>())}
+ var redo by remember(host,bus){mutableStateOf(emptyList<Triple<Int,List<Float>,List<Float>>>())}
+ var handled by remember(host,bus){mutableIntStateOf(historyRequest)}
+ fun record(band:Int,before:List<Float>,after:List<Float>){
+  val b=before.subList(band*3,band*3+3).toList();val n=after.subList(band*3,band*3+3).toList()
+  if(b!=n){undo=(undo+Triple(band,b,n)).takeLast(50);redo=emptyList()}
+ }
+ LaunchedEffect(historyRequest){
+  if(handled==historyRequest)return@LaunchedEffect
+  handled=historyRequest
+  if(!mixer||!live||!unlocked||editing)return@LaunchedEffect
+  val e=(if(historyAction<0)undo else redo).lastOrNull()?:return@LaunchedEffect
+  val v=values?:return@LaunchedEffect
+  val expected=if(historyAction<0)e.third else e.second
+  val target=if(historyAction<0)e.second else e.third
+  if(expected.indices.any{kotlin.math.abs(v[e.first*3+it]-expected[it])>.025f}){writeStatus="History blocked: value changed";return@LaunchedEffect}
+  val next=v.toMutableList();target.forEachIndexed{i,f->next[e.first*3+i]=f}
+  lastEdit=android.os.SystemClock.elapsedRealtime();values=next;queue.trySend(e.first to target)
+  if(historyAction<0){undo=undo.dropLast(1);redo=redo+e}else{redo=redo.dropLast(1);undo=undo+e}
+ }
  val current by rememberUpdatedState(values)
  val canWrite by rememberUpdatedState(mixer&&live&&unlocked)
  Box(modifier){
@@ -1090,10 +1113,12 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
         if(moved){editing=true;lastEdit=android.os.SystemClock.elapsedRealtime();values=next;queue.trySend(band to next.subList(band*3,band*3+3).toList());event.changes.forEach{it.consume()}}
        }
       }while(event.changes.any{it.pressed})
+      if(moved)values?.let{record(band,v,it)}
       val now=android.os.SystemClock.elapsedRealtime()
       if(!moved&&!multiTouch&&canWrite&&distance<32.dp.toPx()&&now-downAt<250){
        if(tapBand==band&&now-tapAt in 1L..350L){
         val next=(current?:v).toMutableList();next[band*3+1]=.5f
+        record(band,current?:v,next)
         lastEdit=now;values=next;queue.trySend(band to next.subList(band*3,band*3+3).toList());tapAt=0L;tapBand=-1
        }else{tapAt=now;tapBand=band}
       }else{tapAt=0L;tapBand=-1}
