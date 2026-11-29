@@ -671,6 +671,9 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var fbSensitivity by remember { mutableFloatStateOf(rp.getFloat("fbSensitivity",7f)) }
  val fbSensitivityNow by rememberUpdatedState(fbSensitivity)
  var peq by remember { mutableStateOf(rp.getBoolean("peq",false)) }
+ var compareOpen by remember { mutableStateOf(false) }
+ var compareA by remember(activeIp,rack,bank,mixBus,peq){mutableStateOf<List<Float>?>(null)}
+ var peqSnapshot by remember(activeIp,mixBus){mutableStateOf<List<Float>?>(null)}
  var peqHistoryRequest by remember { mutableIntStateOf(0) }
  var peqHistoryAction by remember { mutableIntStateOf(0) }
  var peqLive by remember { mutableStateOf(false) }
@@ -886,6 +889,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     Row { RtaMode.entries.forEach { m->TextButton(onClick={mode=m;geq=true}){Text((if(mode==m)"● " else "")+m.name,fontSize=10.sp)} } }
     Text(eqStatus)
     if(peq) Row{TextButton(enabled=confirmed&&peqLive,onClick={peqHistoryAction=-1;peqHistoryRequest++}){Text("PEQ Undo")};TextButton(enabled=confirmed&&peqLive,onClick={peqHistoryAction=1;peqHistoryRequest++}){Text("PEQ Redo")}}
+    TextButton(onClick={compareOpen=true}){Text("EQ Compare A/B")}
     Text("GEQ")
     Row{TextButton(enabled=!peq&&confirmed&&online&&geqUndo.isNotEmpty(),onClick={val e=geqUndo.last();if(gains?.getOrNull(e.first)?.let{kotlin.math.abs(it-e.third)<.2f}==true){lastEdit=android.os.SystemClock.elapsedRealtime();gains=gains?.toMutableList()?.apply{set(e.first,e.second)};edits.trySend(e.first to e.second);geqUndo=geqUndo.dropLast(1);geqRedo=geqRedo+e}else{eqStatus="Undo blocked: mixer value changed"}}){Text("Undo")};TextButton(enabled=!peq&&confirmed&&online&&geqRedo.isNotEmpty(),onClick={val e=geqRedo.last();if(gains?.getOrNull(e.first)?.let{kotlin.math.abs(it-e.second)<.2f}==true){lastEdit=android.os.SystemClock.elapsedRealtime();gains=gains?.toMutableList()?.apply{set(e.first,e.third)};edits.trySend(e.first to e.third);geqRedo=geqRedo.dropLast(1);geqUndo=geqUndo+e}else{eqStatus="Redo blocked: mixer value changed"}}){Text("Redo")}}
     Row { TextButton(onClick={geq=true}){Text("31 Band GEQ")};TextButton(onClick={rack=if(rack==8)1 else rack+1}){Text("Rack "+rack)};TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A" else "B")} }
@@ -895,6 +899,30 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    }
   },confirmButton={TextButton(onClick={settingsOpen=false}){Text("Done")}})
   if(fbHistoryOpen) AlertDialog(onDismissRequest={fbHistoryOpen=false},title={Text("FB History / Assist")},text={Column(Modifier.verticalScroll(rememberScrollState())){Text("Red events · current session");fbCounts.indices.filter{fbCounts[it]>0}.sortedByDescending{fbCounts[it]}.forEach{i->Text("${bandHz[i]} Hz · ${fbCounts[i]} events")};if(fbCounts.all{it==0})Text("No red events");Text("Current candidates (manual only)");fbBands.forEach{i->Text("${bandHz[i]} Hz · inspect, try -1 to -3 dB if confirmed")};TextButton(onClick={fbCounts=List(31){0}}){Text("Clear history")}}},confirmButton={TextButton(onClick={fbHistoryOpen=false}){Text("Close")}})
+  if(compareOpen){
+   val b=if(peq)peqSnapshot else gains
+   val ready=if(peq)peqLive else online
+   AlertDialog(onDismissRequest={compareOpen=false},title={Text("EQ Compare A/B · Read only")},text={Column(Modifier.verticalScroll(rememberScrollState())){
+    Text(if(peq)"Mix "+mixBus else "Rack "+rack+" / "+if(bank==0)"A" else "B")
+    TextButton(enabled=ready&&b!=null,onClick={compareA=b?.toList()}){Text("Capture A")}
+    TextButton(onClick={compareA=null}){Text("Clear A")}
+    val a=compareA
+    if(a!=null&&b!=null&&a.size==b.size){
+     Canvas(Modifier.fillMaxWidth().height(120.dp)){
+      drawLine(Color.Gray,Offset(0f,size.height/2),Offset(size.width,size.height/2))
+      fun plot(v:List<Float>,c:Color){
+       val p=Path()
+       for(i in 0..240){val x=i/240f;val db=if(peq){(0..5).sumOf{j->val d=(x-v[j*3])*ln(1000f);val q=10.0.pow(1.0-2.0*v[j*3+2]);((v[j*3+1]*30-15)/(1+4*q*q*sinh(d)*sinh(d))).toDouble()}.toFloat()}else{val f=x*30;val j=f.toInt().coerceIn(0,30);v[j]+(v[(j+1).coerceAtMost(30)]-v[j])*(f-j)}
+        val y=size.height*(.5f-db/30f).coerceIn(0f,1f);if(i==0)p.moveTo(x*size.width,y)else p.lineTo(x*size.width,y)}
+       drawPath(p,c,style=Stroke(2.dp.toPx()))
+      }
+      plot(a,Color.Cyan);plot(b,Color.Yellow)
+     }
+     Text("A = Cyan / B = Yellow (current)")
+     if(!ready)Text("HOLD · last received values")
+    }else Text("Capture A before adjusting EQ.")
+   }},confirmButton={TextButton(onClick={compareOpen=false}){Text("Close")}})
+  }
   if(peakMenu) AlertDialog(onDismissRequest={peakMenu=false},title={Text("Peak Hold")},text={
    Column(Modifier.verticalScroll(rememberScrollState())) {
     peakTimes.forEachIndexed { i,t ->
@@ -903,7 +931,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    }
   },confirmButton={TextButton(onClick={peakMenu=false}){Text("Close")}})
   if(peq){
-   PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbStrength else emptyList(),fbLabels,fbHeight,reference?.map{it+offset},peqHistoryRequest,peqHistoryAction,Modifier.fillMaxWidth().weight(1f))
+   PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbStrength else emptyList(),fbLabels,fbHeight,reference?.map{it+offset},peqHistoryRequest,peqHistoryAction,{peqSnapshot=it},Modifier.fillMaxWidth().weight(1f))
   } else if(geq) {
    val g=gains
    GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbStrength else emptyList(),fbLabels=fbLabels,fbHeight=fbHeight,reference=reference?.map{it+offset},onDragState={if(it){dragBefore=gains?.toList()}else{val before=dragBefore;val after=gains;if(before!=null&&after!=null){val changes=before.indices.filter{kotlin.math.abs(before[it]-after[it])>.01f}.map{Triple(it,before[it],after[it])};if(changes.isNotEmpty()){geqUndo=(geqUndo+changes).takeLast(50);geqRedo=emptyList()}};dragBefore=null};dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
@@ -1013,11 +1041,12 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
 }
 
 
-@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,unlocked:Boolean,onLock:()->Unit,onLive:(Boolean)->Unit,levels:List<Float>,floor:Float,offset:Float,peakHold:Int,peakReset:Int,fb:List<Float>,fbLabels:Boolean,fbHeight:Float,reference:List<Float>?,historyRequest:Int,historyAction:Int,modifier:Modifier){
+@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,unlocked:Boolean,onLock:()->Unit,onLive:(Boolean)->Unit,levels:List<Float>,floor:Float,offset:Float,peakHold:Int,peakReset:Int,fb:List<Float>,fbLabels:Boolean,fbHeight:Float,reference:List<Float>?,historyRequest:Int,historyAction:Int,onSnapshot:(List<Float>?)->Unit,modifier:Modifier){
  val peaks=remember(peakHold,peakReset,mixer,host){FloatArray(31){Float.NEGATIVE_INFINITY}}
  val peakAt=remember(peakHold,peakReset,mixer,host){LongArray(31)}
  val root=String.format(Locale.US,"/bus/%02d/eq",bus)
  var values by remember(host,bus){mutableStateOf<List<Float>?>(null)}
+ LaunchedEffect(values){onSnapshot(values)}
  var live by remember(host,bus){mutableStateOf(false)}
  LaunchedEffect(live){onLive(live);if(!live)onLock()}
  var editing by remember(host,bus){mutableStateOf(false)}
