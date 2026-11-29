@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import android.os.Bundle
 import android.content.ComponentName
 import android.content.Intent
@@ -769,11 +770,18 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
 @Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,mode:RtaMode,history:List<List<Float>>,offset:Float,peakHold:Int,peakReset:Int,mixer:Boolean,modifier:Modifier,enabled:Boolean,onDragState:(Boolean)->Unit,onSet:(Int,Float)->Unit){
  val dragState by rememberUpdatedState(onDragState)
  val callback by rememberUpdatedState(onSet)
+ val currentGains by rememberUpdatedState(gains)
  val peaks=remember(peakHold,peakReset,mixer){FloatArray(31){Float.NEGATIVE_INFINITY}}
  val peakAt=remember(peakHold,peakReset,mixer){LongArray(31)}
  var dragBand by remember { mutableIntStateOf(-1) }
  var dragValue by remember { mutableFloatStateOf(0f) }
- Canvas(modifier.background(Color(0xFF15171A)).pointerInput(enabled){if(enabled){var band=0;var v=0f;detectDragGestures(onDragStart={p->band=(p.x/size.width*31).toInt().coerceIn(0,30);v=(15f-30f*p.y/size.height).coerceIn(-15f,15f);dragBand=band;dragValue=v;dragState(true);callback(band,(v*2).roundToInt()/2f)},onDragEnd={callback(band,(v*2).roundToInt()/2f);dragBand=-1;dragState(false)},onDragCancel={dragBand=-1;dragState(false)}){change,_->v=(15f-30f*change.position.y/size.height).coerceIn(-15f,15f);dragValue=v;callback(band,(v*2).roundToInt()/2f);change.consume()}}}){
+ Canvas(modifier.background(Color(0xFF15171A)).pointerInput(enabled){
+  if(enabled) detectTapGestures(onDoubleTap={p->
+   val band=(p.x/size.width*31).toInt().coerceIn(0,30)
+   val y=size.height*(15f-currentGains[band])/30f
+   if(kotlin.math.abs(p.y-y)<=24.dp.toPx()) callback(band,0f)
+  })
+ }.pointerInput(enabled){if(enabled){var band=0;var v=0f;detectDragGestures(onDragStart={p->band=(p.x/size.width*31).toInt().coerceIn(0,30);v=(15f-30f*p.y/size.height).coerceIn(-15f,15f);dragBand=band;dragValue=v;dragState(true);callback(band,(v*2).roundToInt()/2f)},onDragEnd={callback(band,(v*2).roundToInt()/2f);dragBand=-1;dragState(false)},onDragCancel={dragBand=-1;dragState(false)}){change,_->v=(15f-30f*change.position.y/size.height).coerceIn(-15f,15f);dragValue=v;callback(band,(v*2).roundToInt()/2f);change.consume()}}}){
  val dx=size.width/31;val h=size.height
  val path=Path();path.moveTo(0f,h)
  levels.forEachIndexed{i,db->path.lineTo((i+.5f)*dx,h*(1-((db-floor)/(-floor)).coerceIn(0f,1f)))}
