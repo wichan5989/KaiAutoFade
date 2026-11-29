@@ -67,6 +67,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
+  KaiDiagnostics.install(applicationContext)
   window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
   val prefs = getSharedPreferences("fade_settings", MODE_PRIVATE)
   val audio = getSystemService(AudioManager::class.java)
@@ -97,6 +98,9 @@ class MainActivity : ComponentActivity() {
    var clock by remember { mutableStateOf("00:00:00") }
    var thaiDate by remember { mutableStateOf("") }
    var resetConfirm by remember { mutableStateOf(false) }
+   var diagnosticsOpen by remember { mutableStateOf(false) }
+   var diagnosticsText by remember { mutableStateOf("") }
+
    var singleAlertColor by remember { mutableStateOf(prefs.getBoolean("single_alert_color",false)) }
    var alertColorIndex by remember { mutableIntStateOf(prefs.getInt("alert_color_index",0).coerceIn(0,6)) }
    val alertPalette=listOf(Color(0xFF36D65A),Color.Yellow,Color.Red,Color.Cyan,Color(0xFFFF9800),Color.Magenta,Color.White)
@@ -223,12 +227,14 @@ class MainActivity : ComponentActivity() {
      restoreData=null
      if(backupIdle())runCatching{val data=validateKaiBackup(raw);for(group in listOf("fade_settings","rta_settings")){val editor=getSharedPreferences(group,MODE_PRIVATE).edit();backupKeys(group).forEach{editor.remove(it)};val obj=data.getJSONObject(group);obj.keys().forEach{k->if(k in backupKeys(group)){when(val v=obj.get(k)){is Boolean->editor.putBoolean(k,v);is String->editor.putString(k,v);is Number->if(k in backupFloatKeys)editor.putFloat(k,v.toFloat())else editor.putInt(k,v.toInt())}}};if(group=="rta_settings")editor.putBoolean("write_wanted",false);check(editor.commit())};recreate()}.onFailure{backupMessage="Restore failed: "+it.message}
     }){Text("Restore")}},dismissButton={TextButton(onClick={restoreData=null}){Text("Cancel")}})}
+    if(diagnosticsOpen)AlertDialog(onDismissRequest={diagnosticsOpen=false},title={Text("Diagnostics")},text={Column(Modifier.heightIn(max=260.dp).verticalScroll(rememberScrollState())){Text(diagnosticsText,fontSize=11.sp)}},confirmButton={TextButton(onClick={val clipboard=getSystemService(android.content.ClipboardManager::class.java);clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kai diagnostics",diagnosticsText))}){Text("Copy")}},dismissButton={Row{TextButton(onClick={KaiDiagnostics.clear(this@MainActivity);diagnosticsText="No crash log"}){Text("Clear")};TextButton(onClick={diagnosticsOpen=false}){Text("Done")}}})
     if(resetConfirm) AlertDialog(onDismissRequest={resetConfirm=false},title={Text("คืนค่าเริ่มต้น")},text={Text("ล้างการตั้งค่าแอปเท่านั้น ไม่เปลี่ยนค่า EQ บน M32")},confirmButton={TextButton(onClick={if(armedAt==0L&&!shortcutActive){prefs.edit().clear().putBoolean("setup_done",true).commit();getSharedPreferences("rta_settings",MODE_PRIVATE).edit().clear().commit();recreate()};resetConfirm=false}){Text("รีเซ็ต")}},dismissButton={TextButton(onClick={resetConfirm=false}){Text("ยกเลิก")}})
     if(bandEditor) AlertDialog(onDismissRequest={bandEditor=false},title={Text("Live Band Schedule")},text={OutlinedTextField(value=bandDraft,onValueChange={bandDraft=it},modifier=Modifier.fillMaxWidth().height(300.dp),label={Text("ตารางวงรายสัปดาห์")})},confirmButton={TextButton(onClick={bandSchedule=bandDraft;bandEditor=false}){Text("บันทึก")}},dismissButton={TextButton(onClick={bandEditor=false}){Text("ยกเลิก")}})
     if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fbFlash,onCheckedChange={fbFlash=it;prefs.edit().putBoolean("fb_flash",it).apply()});Text("FB Flash")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fadeFlash,onCheckedChange={fadeFlash=it;prefs.edit().putBoolean("fade_flash",it).apply()});Text("Fade Flash")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=playingFlash,onCheckedChange={playingFlash=it});Text("Playing Flash")}
+        TextButton(onClick={diagnosticsText=KaiDiagnostics.read(this@MainActivity);diagnosticsOpen=true}){Text("Crash Log / Diagnostics")}
         TextButton(onClick={backupPicker.launch("KaiAutoFade-settings.json")}){Text("Backup Settings")}
         TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={if(backupIdle())restorePicker.launch(arrayOf("application/json","text/plain"))}){Text("Restore Settings")}
         TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={resetConfirm=true}){Text("คืนค่าเริ่มต้นของแอป",color=Color(0xFFFFBB64))}
@@ -1459,4 +1465,24 @@ private fun validateKaiBackup(raw:String):org.json.JSONObject{
  val data=org.json.JSONObject(raw);require(data.getString("format")=="KaiAutoFade"&&data.getInt("version")==1)
  for(group in listOf("fade_settings","rta_settings")){val obj=data.getJSONObject(group);obj.keys().forEach{k->if(k in backupKeys(group)){val v=obj.get(k);require(when(k){in backupBooleanKeys->v is Boolean;in backupStringKeys->v is String;else->v is Number&&v.toDouble().isFinite()});if(v is Number){val range=when(k){"hour"->0.0..23.0;"minute"->0.0..59.0;"rack"->1.0..8.0;"bank"->0.0..1.0;"mixBus"->1.0..16.0;"shortcut_seconds"->1.0..15.0;"alert_width"->1.0..12.0;"alert_speed"->.25..2.0;"alert_brightness","fb_height"->.1..1.0;"floor"->-120.0..-30.0;else->-10000.0..10000.0};require(v.toDouble() in range)}}}}
  return data
+}
+
+private object KaiDiagnostics {
+ private var installed=false
+ @Synchronized fun install(context:android.content.Context){
+  if(installed)return
+  installed=true
+  val previous=Thread.getDefaultUncaughtExceptionHandler()
+  Thread.setDefaultUncaughtExceptionHandler{thread,error->
+   try{
+    val file=java.io.File(context.filesDir,"kai_crash.log")
+    val report=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",java.util.Locale.US).format(java.util.Date())+" | Android "+android.os.Build.VERSION.SDK_INT+" | "+thread.name+"\n"+error.stackTraceToString().take(16000)+"\n"
+    val old=if(file.exists())file.readText().takeLast(48000)else ""
+    file.writeText((old+report).takeLast(64000))
+   }catch(_:Throwable){}
+   if(previous!=null)previous.uncaughtException(thread,error)else{android.os.Process.killProcess(android.os.Process.myPid());kotlin.system.exitProcess(10)}
+  }
+ }
+ fun read(context:android.content.Context):String=runCatching{java.io.File(context.filesDir,"kai_crash.log").takeIf{it.exists()}?.readText()?.takeLast(64000)?:"No crash log"}.getOrDefault("Cannot read crash log")
+ fun clear(context:android.content.Context){runCatching{java.io.File(context.filesDir,"kai_crash.log").delete()}}
 }
