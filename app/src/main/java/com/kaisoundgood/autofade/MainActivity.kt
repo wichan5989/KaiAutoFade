@@ -798,32 +798,48 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   previousRed=red
  }
 
- LaunchedEffect(fbEnabled,mixer,activeIp){
+ var smartFb by remember { mutableStateOf(rp.getBoolean("smart_fb",true)) }
+ LaunchedEffect(smartFb){rp.edit().putBoolean("smart_fb",smartFb).apply()}
+ LaunchedEffect(fbEnabled,mixer,activeIp,smartFb){
   val scores=FloatArray(31)
+  val held=LongArray(31)
+  val previous=FloatArray(31){-120f}
   var lastFrame=0L
-  val held=IntArray(31)
   while(isActive){
    if(!fbEnabled){fbBands=emptyList();fbStrength=List(31){0f};break}
    val now=android.os.SystemClock.elapsedRealtime()
    val raw=fbRaw
-   if(now-fbAt>500){if(scores.any{it!=0f}||fbBands.isNotEmpty()){scores.fill(0f);fbBands=emptyList();fbStrength=scores.toList();held.fill(0)}}
-   else if(fbAt!=lastFrame&&raw.size>=31){
+   if(now-fbAt>500){
+    if(scores.any{it!=0f}||fbBands.isNotEmpty()){scores.fill(0f);fbBands=emptyList();fbStrength=scores.toList()}
+    held.fill(0L);previous.fill(-120f);lastFrame=0L
+   }else if(fbAt!=lastFrame&&raw.size>=31){
+    val dt=if(lastFrame==0L)50L else (fbAt-lastFrame).coerceIn(1L,150L)
     lastFrame=fbAt
     val target=FloatArray(31)
+    val peaks=FloatArray(31){-120f}
+    val noise=if(smartFb)raw.sorted()[raw.size/2] else -120f
     for(i in 2 until raw.size-2){
      val v=raw[i]
      val base=(raw[i-2]+raw[i-1]+raw[i+1]+raw[i+2])/4f
      val prominence=v-base
      if(v+fbGainNow> -75f&&v>=raw[i-1]&&v>=raw[i+1]){
       val band=(i.toFloat()/(raw.size-1)*30).roundToInt().coerceIn(0,30)
-      val strength=((prominence-fbSensitivityNow*.35f)/12f).coerceIn(0f,1f)
-      target[band]=max(target[band],strength)
+      val adaptive=if(smartFb)((noise+65f)*.08f).coerceIn(0f,3f)else 0f
+      val growth=if(smartFb&&previous[band]>-119f)((v-previous[band])*.025f).coerceIn(0f,.12f)else 0f
+      val strength=(((prominence-fbSensitivityNow*.35f-adaptive)/12f)+growth).coerceIn(0f,1f)
+      target[band]=max(target[band],strength);peaks[band]=max(peaks[band],v)
      }
     }
-    for(i in 0..30){scores[i]+=(target[i]-scores[i])*(if(target[i]>scores[i]) .45f else .18f)}
-    for(i in 0..30){held[i]=if(scores[i]>.65f)held[i]+1 else 0}
-    fbBands=(0..30).filter{held[it]>=5}.sortedByDescending{scores[it]}.take(5)
-    fbStrength=scores.mapIndexed{i,v->if(held[i]>=5)max(.85f,v) else min(.79f,v)}
+    for(i in 0..30){
+     val tau=if(target[i]>scores[i])85.0 else 250.0
+     val alpha=(1.0-kotlin.math.exp(-dt/tau)).toFloat()
+     scores[i]+=(target[i]-scores[i])*alpha
+     held[i]=if(scores[i]>.65f&&target[i]>.45f)(held[i]+dt).coerceAtMost(2000L) else 0L
+     previous[i]=peaks[i]
+    }
+    val threshold=if(smartFb)350L else 250L
+    fbBands=(0..30).filter{held[it]>=threshold}.sortedByDescending{scores[it]}.take(5)
+    fbStrength=scores.mapIndexed{i,v->if(i in fbBands)max(.85f,v) else min(.79f,v)}
    }
    delay(50)
   }
@@ -968,6 +984,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
      if(latencySamples.isNotEmpty())Text("Avg: "+(if(valid.isEmpty())"—" else "${valid.average().roundToInt()} ms")+" / Timeout: ${latencySamples.count{it<0}}/${latencySamples.size}",fontSize=11.sp)
     }
 
+    Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=smartFb,onCheckedChange={smartFb=it});Text("Adaptive FB Detection")}
     Text("FB sensitivity: "+fbSensitivity.toInt()+" dB prominence")
     Slider(value=fbSensitivity,onValueChange={fbSensitivity=it},valueRange=2f..12f)
     Text("Averaging")
@@ -1458,9 +1475,9 @@ private fun DrawScope.drawRtaReference(reference:List<Float>?,floor:Float,logAxi
 }
 
 private val backupFloatKeys=setOf("alert_width","alert_speed","alert_brightness","fbHeight","fb_height","fbSensitivity","fbGain","offset","floor")
-private val backupBooleanKeys=setOf("animated_logo","fb_flash","fade_flash","single_alert_color","alert_enabled","playing_flash","rta_page","m32_fade","m32_shutdown","lock","repeat","mixer","geq","fbEnabled","fb_labels","peq")
+private val backupBooleanKeys=setOf("animated_logo","fb_flash","fade_flash","single_alert_color","alert_enabled","playing_flash","rta_page","m32_fade","m32_shutdown","lock","repeat","mixer","geq","fbEnabled","fb_labels","peq","smart_fb")
 private val backupStringKeys=setOf("band_schedule","m32_fader","ip","mode","style")
-private fun backupKeys(group:String)=if(group=="fade_settings")setOf("animated_logo","band_schedule","clock_style","shortcut_seconds","fb_flash","fade_flash","single_alert_color","alert_color_index","alert_enabled","alert_width","alert_speed","alert_brightness","alert_style","alert_position","playing_flash","rta_page","m32_fade","m32_fader","m32_shutdown","lock","hour","minute","repeat")else setOf("mixer","ip","geq","averaging","peakHold","offset","rack","bank","fbEnabled","fbSensitivity","fb_labels","fb_height","peq","mixBus","fbGain","floor","seconds","mode","style")
+private fun backupKeys(group:String)=if(group=="fade_settings")setOf("animated_logo","band_schedule","clock_style","shortcut_seconds","fb_flash","fade_flash","single_alert_color","alert_color_index","alert_enabled","alert_width","alert_speed","alert_brightness","alert_style","alert_position","playing_flash","rta_page","m32_fade","m32_fader","m32_shutdown","lock","hour","minute","repeat")else setOf("mixer","ip","geq","averaging","peakHold","offset","rack","bank","fbEnabled","fbSensitivity","fb_labels","fb_height","peq","mixBus","fbGain","floor","seconds","mode","style","smart_fb")
 private fun validateKaiBackup(raw:String):org.json.JSONObject{
  val data=org.json.JSONObject(raw);require(data.getString("format")=="KaiAutoFade"&&data.getInt("version")==1)
  for(group in listOf("fade_settings","rta_settings")){val obj=data.getJSONObject(group);obj.keys().forEach{k->if(k in backupKeys(group)){val v=obj.get(k);require(when(k){in backupBooleanKeys->v is Boolean;in backupStringKeys->v is String;else->v is Number&&v.toDouble().isFinite()});if(v is Number){val range=when(k){"hour"->0.0..23.0;"minute"->0.0..59.0;"rack"->1.0..8.0;"bank"->0.0..1.0;"mixBus"->1.0..16.0;"shortcut_seconds"->1.0..15.0;"alert_width"->1.0..12.0;"alert_speed"->.25..2.0;"alert_brightness","fb_height"->.1..1.0;"floor"->-120.0..-30.0;else->-10000.0..10000.0};require(v.toDouble() in range)}}}}
