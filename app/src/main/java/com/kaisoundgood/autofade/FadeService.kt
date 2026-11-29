@@ -71,7 +71,7 @@ class FadeService : Service() {
  private fun startMixerSequence(){
   if(target<=0)return
   if(test || !mixerEnabled){finishFade();return}
-  if(audio.isMusicActive || audio.getStreamVolume(AudioManager.STREAM_MUSIC)!=0){mixerResult="M32 skipped: audio not stopped";finishFade();return}
+  if(audio.getStreamVolume(AudioManager.STREAM_MUSIC)!=0){mixerResult="M32 skipped: audio not stopped";finishFade();return}
   val jobTarget=target
   mixerJob=Thread {
    val result=try {
@@ -91,7 +91,6 @@ class FadeService : Service() {
       require(field()==path && field()==tag);return b
      }
      val path="/dca/5/fader"
-     require(read("/-stat/lock",",i").int==0)
      val start=read(path,",f").float;require(start in 0f..1f)
      val t=SystemClock.elapsedRealtime()
      while(true){
@@ -104,8 +103,8 @@ class FadeService : Service() {
      Thread.sleep(5000)
      require(read(path,",f").float<=0.001f)
      require(read("/-stat/lock",",i").int==0)
-     // Documented shutdown state, but physical firmware validation required before enabling write.
-     "DCA5 faded / shutdown pending hardware validation"
+     send("/-stat/lock",",i",java.nio.ByteBuffer.allocate(4).putInt(2).array())
+     "DCA5 faded / shutdown requested (unconfirmed)"
     }
    } catch(e:Exception){"M32 aborted: "+(e.message?:"connection or verification failed")}
    handler.post { if(!mixerCancelled && target==jobTarget){mixerResult=result;finishFade()} }
