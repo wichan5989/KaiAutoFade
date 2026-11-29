@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
     }.getOrElse{"Backup failed: "+it.message}
    }
    val restorePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
-    if(uri!=null)runCatching{require(backupIdle());val bytes=requireNotNull(contentResolver.openInputStream(uri)).use{it.readBytes().also{b->require(b.size<=262144)}};require(bytes.size<=262144);val raw=String(bytes,Charsets.UTF_8);validateKaiBackup(raw);restoreData=raw}.onFailure{backupMessage="Restore failed: "+it.message}
+    if(uri!=null)runCatching{require(backupIdle());val bytes=requireNotNull(contentResolver.openInputStream(uri)).use{java.io.ByteArrayOutputStream().let{out->val buf=ByteArray(4096);while(true){val n=it.read(buf);if(n<0)break;require(out.size()+n<=262144);out.write(buf,0,n)};out.toByteArray()}};require(bytes.size<=262144);val raw=String(bytes,Charsets.UTF_8);validateKaiBackup(raw);restoreData=raw}.onFailure{backupMessage="Restore failed: "+it.message}
    }
    fun arm(at:Long,test:Boolean) { if(!test && lockAfter && !admin.isAdminActive(adminComponent)){setup=true;return}; startForegroundService(Intent(this@MainActivity,FadeService::class.java).putExtra("target",at).putExtra("test",test).putExtra("repeat",repeatDaily).putExtra("lock",lockAfter)); armedAt=at; fadeStatus="ARMED" }
    fun mediaToggle() {
@@ -697,13 +697,13 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var fbSensitivity by remember { mutableFloatStateOf(rp.getFloat("fbSensitivity",7f)) }
  val fbSensitivityNow by rememberUpdatedState(fbSensitivity)
  var peq by remember { mutableStateOf(rp.getBoolean("peq",false)) }
+ var mixBus by remember { mutableIntStateOf(rp.getInt("mixBus",1)) }
  var compareOpen by remember { mutableStateOf(false) }
  var compareA by remember(activeIp,rack,bank,mixBus,peq){mutableStateOf<List<Float>?>(null)}
  var peqSnapshot by remember(activeIp,mixBus){mutableStateOf<List<Float>?>(null)}
  var peqHistoryRequest by remember { mutableIntStateOf(0) }
  var peqHistoryAction by remember { mutableIntStateOf(0) }
  var peqLive by remember { mutableStateOf(false) }
- var mixBus by remember { mutableIntStateOf(rp.getInt("mixBus",1)) }
  var fbGain by remember { mutableFloatStateOf(rp.getFloat("fbGain",0f)) }
  val fbGainNow by rememberUpdatedState(fbGain)
  var fbBands by remember { mutableStateOf(emptyList<Int>()) }
