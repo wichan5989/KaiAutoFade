@@ -41,7 +41,7 @@ class FadeService : Service() {
   mixerShutdown=if(request!=null) prefs.getBoolean("m32_shutdown",true) else prefs.getBoolean("active_m32_shutdown",false)
   mixerPath=(prefs.getString(if(request!=null) "m32_fader" else "active_m32_fader","/dca/5/fader") ?: "/dca/5/fader")
   prefs.edit().putBoolean("active_m32_fade",mixerEnabled).putBoolean("active_m32_shutdown",mixerShutdown).putString("active_m32_fader",mixerPath).apply()
-  if(intent==null && prefs.getString("active_status","")=="FADING"){target=0;save("FADE INTERRUPTED");stopSelf();return START_NOT_STICKY}
+  if(intent==null && prefs.getString("active_status","") in listOf("FADING","M32_SEQUENCE")){target=0;save("FADE INTERRUPTED");stopSelf();return START_NOT_STICKY}
   wake?.let { if(it.isHeld) it.release() }
   prefs.edit().putBoolean("active_test",test).putBoolean("active_repeat",repeat).putBoolean("active_lock",lock).apply()
   val nm=getSystemService(NotificationManager::class.java)
@@ -76,6 +76,7 @@ class FadeService : Service() {
   if(target<=0)return
   if(test || !mixerEnabled){finishFade();return}
   if(audio.getStreamVolume(AudioManager.STREAM_MUSIC)!=0){mixerResult="M32 skipped: audio not stopped";finishFade();return}
+  save("M32_SEQUENCE")
   val jobTarget=target
   mixerJob=Thread {
    val result=try {
