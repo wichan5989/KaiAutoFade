@@ -804,7 +804,6 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
      }
     }
     for(i in 0..30){scores[i]+=(target[i]-scores[i])*(if(target[i]>scores[i]) .45f else .18f)}
-    fbStrength=scores.toList()
     for(i in 0..30){held[i]=if(scores[i]>.65f)held[i]+1 else 0}
     fbBands=(0..30).filter{held[it]>=5}.sortedByDescending{scores[it]}.take(5)
     fbStrength=scores.mapIndexed{i,v->if(held[i]>=5)max(.85f,v) else min(.79f,v)}
@@ -818,10 +817,23 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   levels=List(31){-120f};history=emptyList();historyBuffer.clear();status="Connecting"
   try {
    withContext(Dispatchers.IO) {
-    suspend fun publish(values:List<Float>,label:String) { withContext(Dispatchers.Main) {
-     status=label
-     if(!freezeNow){fbRaw=values;fbAt=android.os.SystemClock.elapsedRealtime()}
-     if(!freezeNow){val alpha=if(averagingNow==0)1f else (1.0-kotlin.math.exp(-50.0/averagingNow)).toFloat();levels=values.mapIndexed{i,v->levels[i]+alpha*(v-levels[i])};if(modeNow==RtaMode.SPECTROGRAM) { historyBuffer.addLast(values);while(historyBuffer.size>secondsNow*30)historyBuffer.removeFirst();history=historyBuffer.toList() }}
+    var lastPublish=0L
+    var lastHistory=0L
+    suspend fun publish(values:List<Float>,label:String,raw:List<Float> = values) { withContext(Dispatchers.Main) {
+     val now=android.os.SystemClock.elapsedRealtime()
+     if(status!=label)status=label
+     if(!freezeNow){
+      fbRaw=raw;fbAt=now
+      if(now-lastPublish>=33){
+       val dt=if(lastPublish==0L)50L else (now-lastPublish).coerceIn(1L,500L)
+       lastPublish=now
+       val alpha=if(averagingNow==0)1f else (1.0-kotlin.math.exp(-dt.toDouble()/averagingNow)).toFloat()
+       levels=values.mapIndexed{i,v->levels[i]+alpha*(v-levels[i])}
+       if(modeNow==RtaMode.SPECTROGRAM&&now-lastHistory>=50){
+        lastHistory=now;historyBuffer.addLast(values);while(historyBuffer.size>secondsNow*20)historyBuffer.removeFirst();history=historyBuffer.toList()
+       }
+      }
+     }
     } }
     if(mixer) {
      M32SpectrumProbe(activeIp).use { probe ->
@@ -842,8 +854,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
          val hi=ceil(center+1.5).toInt().coerceIn(lo,99)
          (lo..hi).maxOf { bins[it] }
         }
-        publish(values,"M32 "+probe.sourceLabel+" · approximate bands")
-        withContext(Dispatchers.Main){if(!freezeNow){fbRaw=bins.map{it.toFloat()};fbAt=android.os.SystemClock.elapsedRealtime()}}
+        publish(values,"M32 "+probe.sourceLabel+" · approximate bands",bins.map{it.toFloat()})
        } else if(now-lastData>1500 && now-lastDraw>500) {lastDraw=now;withContext(Dispatchers.Main){status="M32 "+probe.sourceLabel+" · waiting for RTA"}}
       }
      }
