@@ -82,6 +82,10 @@ class MainActivity : ComponentActivity() {
    var clock by remember { mutableStateOf("00:00:00") }
    var thaiDate by remember { mutableStateOf("") }
    var resetConfirm by remember { mutableStateOf(false) }
+   var singleAlertColor by remember { mutableStateOf(prefs.getBoolean("single_alert_color",false)) }
+   var alertColorIndex by remember { mutableIntStateOf(prefs.getInt("alert_color_index",0).coerceIn(0,6)) }
+   val alertPalette=listOf(Color(0xFF36D65A),Color.Yellow,Color.Red,Color.Cyan,Color(0xFFFF9800),Color.Magenta,Color.White)
+   LaunchedEffect(singleAlertColor,alertColorIndex){prefs.edit().putBoolean("single_alert_color",singleAlertColor).putInt("alert_color_index",alertColorIndex).apply()}
    var alertEnabled by remember { mutableStateOf(prefs.getBoolean("alert_enabled",true)) }
    var alertWidth by remember { mutableFloatStateOf(prefs.getFloat("alert_width",4f)) }
    var alertSpeed by remember { mutableFloatStateOf(prefs.getFloat("alert_speed",1f)) }
@@ -191,6 +195,10 @@ class MainActivity : ComponentActivity() {
         TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={resetConfirm=true}){Text("คืนค่าเริ่มต้นของแอป",color=Color(0xFFFFBB64))}
         Text("Screen Alert Settings",fontWeight=FontWeight.Bold)
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=alertEnabled,onCheckedChange={alertEnabled=it});Text("เปิดการแจ้งเตือนด้วยแสง")}
+        Text("Color Mode")
+        Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=!singleAlertColor,onClick={singleAlertColor=false});Text("Auto Color")}
+        Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=singleAlertColor,onClick={singleAlertColor=true});Text("Single Color")}
+        if(singleAlertColor) Row(verticalAlignment=Alignment.CenterVertically){alertPalette.forEachIndexed{i,c->Box(Modifier.size(32.dp).padding(3.dp).background(c,RoundedCornerShape(6.dp)).border(if(alertColorIndex==i)3.dp else 1.dp,if(alertColorIndex==i)Color.White else Color.Gray,RoundedCornerShape(6.dp)).clickable{alertColorIndex=i})}}
         Text("ขนาดเส้น "+alertWidth.toInt()+" dp")
         Slider(value=alertWidth,onValueChange={alertWidth=it},valueRange=1f..12f)
         Text(String.format(Locale.US,"ความถี่ %.1f Hz",alertSpeed))
@@ -346,7 +354,7 @@ class MainActivity : ComponentActivity() {
      }
     }
     val alertColor=when{fadeFlash&&fadeStatus=="M32_SEQUENCE"->Color(0xFFFF9800);fadeFlash&&fadeStatus=="FADING"->Color.Red;fadeFlash&&shortcutActive->if(fadeUp)Color(0xFF36D6BC) else Color.Red;fbFlash&&fbAlert&&rtaPage&&!standby->Color.Yellow;playingFlash&&playing->Color(0xFF36D65A);else->null}
-    if(alertEnabled)alertColor?.let{ScreenPulse(it,alertWidth,if(shortcutActive||fadeStatus=="FADING"||fadeStatus=="M32_SEQUENCE") (alertSpeed*1.5f).coerceAtMost(2f) else alertSpeed,alertBrightness,alertStyle,alertPosition)}
+    if(alertEnabled)alertColor?.let{ScreenPulse(if(singleAlertColor)alertPalette[alertColorIndex] else it,alertWidth,if(shortcutActive||fadeStatus=="FADING"||fadeStatus=="M32_SEQUENCE") (alertSpeed*1.5f).coerceAtMost(2f) else alertSpeed,alertBrightness,alertStyle,alertPosition)}
     }
 
    }
