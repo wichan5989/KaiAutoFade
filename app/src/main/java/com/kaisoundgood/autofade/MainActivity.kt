@@ -703,7 +703,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var peqSnapshot by remember(activeIp,mixBus){mutableStateOf<List<Float>?>(null)}
  var peqHistoryRequest by remember { mutableIntStateOf(0) }
  var peqHistoryAction by remember { mutableIntStateOf(0) }
- var peqLive by remember { mutableStateOf(false) }
+ var peqLive by remember(activeIp,mixBus,peq,mixer) { mutableStateOf(false) }
  var fbGain by remember { mutableFloatStateOf(rp.getFloat("fbGain",0f)) }
  val fbGainNow by rememberUpdatedState(fbGain)
  var fbBands by remember { mutableStateOf(emptyList<Int>()) }
@@ -725,9 +725,10 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var dragBefore by remember(rack,bank,activeIp){mutableStateOf<List<Float>?>(null)}
  var dragActive by remember { mutableStateOf(false) }
  var lastEdit by remember { mutableLongStateOf(0L) }
- val edits=remember(rack,bank,mixer,syncRequest,activeIp){kotlinx.coroutines.channels.Channel<Pair<Int,Float>>(kotlinx.coroutines.channels.Channel.CONFLATED)}
- LaunchedEffect(rack,bank,mixer,syncRequest,activeIp){
-  online=false;confirmed=false;pending=null;dragActive=false;lastEdit=0L
+ val edits=remember(rack,bank,mixer,syncRequest,activeIp,confirmed,online,peq){kotlinx.coroutines.channels.Channel<Pair<Int,Float>>(kotlinx.coroutines.channels.Channel.CONFLATED)}
+ LaunchedEffect(rack,bank,mixer,syncRequest,activeIp,peq){
+  online=false;if(!peq)confirmed=false;pending=null;dragActive=false;lastEdit=0L
+  if(peq)return@LaunchedEffect
   if(!mixer){eqStatus="GEQ: select M32";return@LaunchedEffect}
   eqStatus="GEQ: syncing..."
   val r=rack;val b=bank;val host=activeIp
@@ -738,10 +739,10 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     val result=withContext(Dispatchers.IO){runCatching{readGeq(r,b,host)}}
     if(!dragActive && started==lastEdit){
      if(result.isSuccess){gains=result.getOrNull();online=true;failures=0;eqStatus="GEQ LIVE"}
-     else {failures++;eqStatus="GEQ HOLD · retry $failures";if(failures>=2){online=false;if(!peq)confirmed=false}}
+     else {failures++;eqStatus="GEQ HOLD · retry $failures";online=false;if(!peq)confirmed=false}
     }
    }
-   delay(if(failures>0)500 else 350)
+   delay(if(failures>0)(500L*failures.coerceAtMost(6)) else 350L)
   }
  }
  LaunchedEffect(edits,confirmed,peq,online){
@@ -757,7 +758,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
      }
     }
    }
-  } catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){confirmed=false;eqStatus="GEQ write failed"}
+  } catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){online=false;confirmed=false;eqStatus="GEQ write failed · reconnecting"}
  }
  val modeNow by rememberUpdatedState(mode)
  val geqNow by rememberUpdatedState(geq)
@@ -1073,7 +1074,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  val root=String.format(Locale.US,"/bus/%02d/eq",bus)
  var values by remember(host,bus){mutableStateOf<List<Float>?>(null)}
  LaunchedEffect(values){onSnapshot(values)}
- var live by remember(host,bus){mutableStateOf(false)}
+ var live by remember(host,bus,mixer){mutableStateOf(false)}
  LaunchedEffect(live){onLive(live);if(!live)onLock()}
  var editing by remember(host,bus){mutableStateOf(false)}
  var writeStatus by remember(host,bus){mutableStateOf("")}
@@ -1084,6 +1085,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  val colors=listOf(Color.Cyan,Color.Magenta,Color(0xFFDFC96A),Color(0xFFFFA000),Color(0xFFEF5350),Color(0xFF66BB6A))
  fun q(n:Float)=10.0.pow(1.0-2.0*n).toFloat()
  LaunchedEffect(host,bus,mixer){
+  var failures=0
   while(isActive){
    if(mixer&&!editing&&android.os.SystemClock.elapsedRealtime()-lastEdit>500){
     val stamp=lastEdit
@@ -1091,9 +1093,9 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
      socket.connect(InetAddress.getByName(host),10023);socket.soTimeout=500
      List(18){i->val p="$root/${i/3+1}/${fields[i%3]}";geqSend(socket,p);val(t,b)=geqReply(socket,p);require(t==",f");b.float.also{require(it in 0f..1f)}}
     }}.getOrNull()}
-    if(!editing&&stamp==lastEdit){if(result!=null){values=result;live=true}else{live=false;onLock()}}
+    if(!editing&&stamp==lastEdit){if(result!=null){values=result;live=true;failures=0}else{failures++;live=false;onLock()}}
    }
-   delay(500)
+   delay(if(failures>0)500L*failures.coerceAtMost(6) else 500L)
   }
  }
  LaunchedEffect(host,bus,mixer,unlocked,live,queue){
