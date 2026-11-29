@@ -646,6 +646,9 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var fbGain by remember { mutableFloatStateOf(rp.getFloat("fbGain",0f)) }
  val fbGainNow by rememberUpdatedState(fbGain)
  var fbBands by remember { mutableStateOf(emptyList<Int>()) }
+ var fbStrength by remember { mutableStateOf(List(31){0f}) }
+ var fbRaw by remember { mutableStateOf(emptyList<Float>()) }
+ var fbAt by remember { mutableLongStateOf(0L) }
  LaunchedEffect(fbEnabled,fbBands){onFbAlert(fbEnabled&&fbBands.isNotEmpty())}
  DisposableEffect(Unit){onDispose{onFbAlert(false)}}
  var eqStatus by remember { mutableStateOf("GEQ: Sync required") }
@@ -703,13 +706,34 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var history by remember { mutableStateOf(emptyList<List<Float>>()) }
  var status by remember { mutableStateOf("Connecting") }
  LaunchedEffect(fbEnabled,mixer,activeIp){
-  val scores=IntArray(31)
+  val scores=FloatArray(31)
+  var lastFrame=0L
+  var confirmedFrames=0
   while(isActive){
-   if(!fbEnabled){fbBands=emptyList();break}
-   val snapshot=levels
-   for(i in 1..29){val v=snapshot[i];val gain=fbGainNow;val prominence=v-max(snapshot[i-1],snapshot[i+1]);scores[i]=if(v+gain> -65f && prominence>=fbSensitivityNow) (scores[i]+1).coerceAtMost(10) else (scores[i]-2).coerceAtLeast(0)}
-   fbBands=(1..29).filter{scores[it]>=5}.sortedByDescending{scores[it]}.take(5)
-   delay(100)
+   if(!fbEnabled){fbBands=emptyList();fbStrength=List(31){0f};break}
+   val now=android.os.SystemClock.elapsedRealtime()
+   val raw=fbRaw
+   if(now-fbAt>500){scores.fill(0f);fbBands=emptyList();fbStrength=scores.toList();confirmedFrames=0}
+   else if(fbAt!=lastFrame&&raw.size>=31){
+    lastFrame=fbAt
+    val target=FloatArray(31)
+    for(i in 2 until raw.size-2){
+     val v=raw[i]
+     val base=(raw[i-2]+raw[i-1]+raw[i+1]+raw[i+2])/4f
+     val prominence=v-base
+     if(v+fbGainNow> -75f&&v>=raw[i-1]&&v>=raw[i+1]){
+      val band=(i.toFloat()/(raw.size-1)*30).roundToInt().coerceIn(0,30)
+      val strength=((prominence-fbSensitivityNow*.35f)/12f).coerceIn(0f,1f)
+      target[band]=max(target[band],strength)
+     }
+    }
+    for(i in 0..30){scores[i]+=(target[i]-scores[i])*(if(target[i]>scores[i]) .45f else .18f)}
+    fbStrength=scores.toList()
+    val candidates=(0..30).filter{scores[it]>.65f}
+    confirmedFrames=if(candidates.isNotEmpty())confirmedFrames+1 else 0
+    fbBands=if(confirmedFrames>=5)candidates.sortedByDescending{scores[it]}.take(5) else emptyList()
+   }
+   delay(50)
   }
  }
  val freezeNow by rememberUpdatedState(frozen)
@@ -720,6 +744,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    withContext(Dispatchers.IO) {
     suspend fun publish(values:List<Float>,label:String) { withContext(Dispatchers.Main) {
      status=label
+     if(!freezeNow){fbRaw=values;fbAt=android.os.SystemClock.elapsedRealtime()}
      if(!freezeNow){val alpha=if(averagingNow==0)1f else (1.0-kotlin.math.exp(-50.0/averagingNow)).toFloat();levels=values.mapIndexed{i,v->levels[i]+alpha*(v-levels[i])};if(modeNow==RtaMode.SPECTROGRAM) { historyBuffer.addLast(values);while(historyBuffer.size>secondsNow*30)historyBuffer.removeFirst();history=historyBuffer.toList() }}
     } }
     if(mixer) {
@@ -742,6 +767,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
          (lo..hi).maxOf { bins[it] }
         }
         publish(values,"M32 "+probe.sourceLabel+" · approximate bands")
+        withContext(Dispatchers.Main){if(!freezeNow){fbRaw=bins.map{it.toFloat()};fbAt=android.os.SystemClock.elapsedRealtime()}}
        } else if(now-lastData>1500 && now-lastDraw>500) {lastDraw=now;withContext(Dispatchers.Main){status="M32 "+probe.sourceLabel+" · waiting for RTA"}}
       }
      }
@@ -820,10 +846,10 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    }
   },confirmButton={TextButton(onClick={peakMenu=false}){Text("Close")}})
   if(peq){
-   PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbBands else emptyList(),Modifier.fillMaxWidth().weight(1f))
+   PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbStrength else emptyList(),Modifier.fillMaxWidth().weight(1f))
   } else if(geq) {
    val g=gains
-   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbBands else emptyList(),onDragState={dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
+   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbStrength else emptyList(),onDragState={dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
     if(confirmed && online && mixer){
      lastEdit=android.os.SystemClock.elapsedRealtime()
      gains=gains?.toMutableList()?.apply{set(i,v)}
@@ -868,7 +894,7 @@ private fun readGeq(r:Int,b:Int,host:String="192.168.0.100"):List<Float> = Datag
 private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  socket.connect(InetAddress.getByName("192.168.0.100"),10023);socket.soTimeout=350;geqCheck(socket,r,b);geqSend(socket,geqPath(r,b,i),(v.coerceIn(-15f,15f)+15f)/30f)
 }}
-@Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,mode:RtaMode,history:List<List<Float>>,offset:Float,peakHold:Int,peakReset:Int,mixer:Boolean,modifier:Modifier,enabled:Boolean,fbBands:List<Int>,onDragState:(Boolean)->Unit,onSet:(Int,Float)->Unit){
+@Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,mode:RtaMode,history:List<List<Float>>,offset:Float,peakHold:Int,peakReset:Int,mixer:Boolean,modifier:Modifier,enabled:Boolean,fbBands:List<Float>,onDragState:(Boolean)->Unit,onSet:(Int,Float)->Unit){
  val dragState by rememberUpdatedState(onDragState)
  val callback by rememberUpdatedState(onSet)
  val currentGains by rememberUpdatedState(gains)
@@ -894,7 +920,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  RtaMode.BAR->levels.forEachIndexed{i,db->val y=h*(1-((db-floor)/(-floor)).coerceIn(0f,1f));drawRect(heat(db,floor),Offset(i*dx+dx*.1f,y),Size(dx*.8f,h-y))}
  RtaMode.SPECTROGRAM->{val stride=max(1,(history.size+79)/80);val rows=history.filterIndexed{i,_->i%stride==0};val rh=h/rows.size.coerceAtLeast(1);rows.forEachIndexed{j,row->row.forEachIndexed{i,db->drawRect(heat(db+offset,floor),Offset(i*dx,j*rh),Size(dx+1,rh+1))}}}
  }
- fbBands.forEach{i->val x=(i+.5f)*dx;val y=h*(1-((levels[i]-floor)/(-floor)).coerceIn(0f,1f));drawLine(Color(0xFFFFD54F),Offset(x,h),Offset(x,y),1.5.dp.toPx())}
+ fbBands.forEachIndexed{i,v->if(v>.025f){val x=(i+.5f)*dx;drawLine(Color(0xFFFFD54F).copy(alpha=.35f+.65f*v),Offset(x,h),Offset(x,h-h*.24f*v),1.5.dp.toPx())}}
  for(j in 0..6){val y=h*j/6;drawLine(Color.Gray.copy(alpha=.35f),Offset(0f,y),Offset(size.width,y))}
  gains.forEachIndexed{i,g->val x=(i+.5f)*dx;val y=h*(15f-(if(i==dragBand)dragValue else g))/30f;drawLine(Color(0xFF090A0B),Offset(x,0f),Offset(x,h),3f);drawRect(Brush.verticalGradient(listOf(Color.LightGray,Color.DarkGray,Color.LightGray),startY=y-8.dp.toPx(),endY=y+8.dp.toPx()),Offset(x-dx*.28f,y-8.dp.toPx()),Size(dx*.56f,16.dp.toPx()))}
  if(peakHold!=0 && mode!=RtaMode.SPECTROGRAM){
@@ -928,7 +954,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
 }
 
 
-@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,unlocked:Boolean,onLock:()->Unit,onLive:(Boolean)->Unit,levels:List<Float>,floor:Float,offset:Float,peakHold:Int,peakReset:Int,fb:List<Int>,modifier:Modifier){
+@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,unlocked:Boolean,onLock:()->Unit,onLive:(Boolean)->Unit,levels:List<Float>,floor:Float,offset:Float,peakHold:Int,peakReset:Int,fb:List<Float>,modifier:Modifier){
  val peaks=remember(peakHold,peakReset,mixer,host){FloatArray(31){Float.NEGATIVE_INFINITY}}
  val peakAt=remember(peakHold,peakReset,mixer,host){LongArray(31)}
  val root=String.format(Locale.US,"/bus/%02d/eq",bus)
@@ -1011,7 +1037,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
    val p=Path();p.moveTo(0f,h);levels.forEachIndexed{i,v->p.lineTo((i+.5f)*dx,h*(1-((v-floor)/(-floor)).coerceIn(0f,1f)))};p.lineTo(w,h);p.close();drawPath(p,Color(0xFF656970))
    for(i in 0..6){val y=h*i/6;drawLine(Color.Gray.copy(alpha=.4f),Offset(0f,y),Offset(w,y))}
    bandHz.forEach{hz->val x=(log10(hz/20.0)/3*w).toFloat();drawLine(Color.Gray.copy(alpha=.3f),Offset(x,0f),Offset(x,h))}
-   fb.forEach{i->val x=(i+.5f)*dx;drawLine(Color.Yellow,Offset(x,h),Offset(x,h*(1-((levels[i]-floor)/(-floor)).coerceIn(0f,1f))),2f)}
+   fb.forEachIndexed{i,v->if(v>.025f){val x=(i+.5f)*dx;drawLine(Color.Yellow.copy(alpha=.35f+.65f*v),Offset(x,h),Offset(x,h-h*.24f*v),1.5.dp.toPx())}}
    values?.let{v->
     fun response(i:Int,x:Float):Float{val delta=(x-v[i*3])*ln(1000f);val width=q(v[i*3+2]).coerceAtLeast(.1f);return (v[i*3+1]*30-15)/(1+4*width*width*sinh(delta)*sinh(delta))}
     fun y(db:Float)=h*(.5f-db/30f)
