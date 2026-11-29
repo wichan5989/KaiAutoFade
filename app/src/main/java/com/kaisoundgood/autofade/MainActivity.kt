@@ -878,10 +878,11 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  var live by remember(host,bus){mutableStateOf(false)}
  var unlocked by remember(host,bus){mutableStateOf(false)}
  var editing by remember(host,bus){mutableStateOf(false)}
+ var writeStatus by remember(host,bus){mutableStateOf("")}
  var selected by remember(host,bus){mutableIntStateOf(0)}
  var lastEdit by remember(host,bus){mutableLongStateOf(0L)}
  val fields=listOf("f","g","q")
- val queue=remember(host,bus){kotlinx.coroutines.channels.Channel<Pair<Int,List<Float>>>(kotlinx.coroutines.channels.Channel.CONFLATED)}
+ val queue=remember(host,bus,unlocked,live,mixer){kotlinx.coroutines.channels.Channel<Pair<Int,List<Float>>>(kotlinx.coroutines.channels.Channel.CONFLATED)}
  val colors=listOf(Color.Cyan,Color.Magenta,Color(0xFFDFC96A),Color(0xFFFFA000),Color(0xFFEF5350),Color(0xFF66BB6A))
  fun q(n:Float)=10.0.pow(1.0-2.0*n).toFloat()
  LaunchedEffect(host,bus,mixer){
@@ -897,24 +898,31 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
    delay(500)
   }
  }
- LaunchedEffect(host,bus,mixer,unlocked,live){
+ LaunchedEffect(host,bus,mixer,unlocked,live,queue){
   if(!mixer||!unlocked||!live)return@LaunchedEffect
   try{withContext(Dispatchers.IO){DatagramSocket().use{socket->
-   socket.connect(InetAddress.getByName(host),10023)
-   for((band,v) in queue){fields.forEachIndexed{j,f->geqSend(socket,"$root/${band+1}/$f",v[j])};delay(40)}
+   socket.connect(InetAddress.getByName(host),10023);socket.soTimeout=500
+   for((band,v) in queue){
+    fields.forEachIndexed{j,f->geqSend(socket,"$root/${band+1}/$f",v[j])}
+    delay(40)
+    if(true){
+     val actual=fields.map{f->val p="$root/${band+1}/$f";geqSend(socket,p);val(t,b)=geqReply(socket,p);require(t==",f");b.float}
+     withContext(Dispatchers.Main){writeStatus=if(actual.indices.all{ kotlin.math.abs(actual[it]-v[it])<0.025f })"WRITE OK" else "READBACK differs"}
+    }
+   }
   }}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){unlocked=false;live=false}
  }
  val current by rememberUpdatedState(values)
  val canWrite by rememberUpdatedState(mixer&&live&&unlocked)
  Box(modifier){
-  Canvas(Modifier.fillMaxSize().background(Color(0xFF15171A)).pointerInput(host,bus,mixer,unlocked,live){
+  Canvas(Modifier.fillMaxSize().background(Color(0xFF15171A)).pointerInput(host,bus,mixer,unlocked,live,queue){
    awaitEachGesture {
     val down=awaitFirstDown(requireUnconsumed=false)
     val v=current
     if(v!=null){
      val nearest=(0..5).minByOrNull{i->val x=v[i*3]*size.width;val y=(1-v[i*3+1])*size.height;(Offset(x,y)-down.position).getDistance()}?:0
      val distance=(Offset(v[nearest*3]*size.width,(1-v[nearest*3+1])*size.height)-down.position).getDistance()
-     if(distance<40.dp.toPx())selected=nearest
+     selected=nearest
      val band=selected
      var moved=false
      var previous=down.position
@@ -931,7 +939,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
          span=d;previous=pressed[0].position
         }else{
          val pos=pressed[0].position
-         if(span==0f&&distance<40.dp.toPx()&&(pos-previous).getDistance()>0.5f){next[band*3]=(next[band*3]+(pos.x-previous.x)/size.width).coerceIn(0f,1f);next[band*3+1]=(next[band*3+1]-(pos.y-previous.y)/size.height).coerceIn(0f,1f);moved=true}
+         if(span==0f&&(pos-previous).getDistance()>0.5f){next[band*3]=(next[band*3]+(pos.x-previous.x)/size.width).coerceIn(0f,1f);next[band*3+1]=(next[band*3+1]-(pos.y-previous.y)/size.height).coerceIn(0f,1f);moved=true}
          previous=pos;span=0f
         }
         if(moved){editing=true;lastEdit=android.os.SystemClock.elapsedRealtime();values=next;queue.trySend(band to next.subList(band*3,band*3+3).toList());event.changes.forEach{it.consume()}}
@@ -956,7 +964,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
   }
   Row(Modifier.align(Alignment.TopStart).background(Color(0xCC101923)),verticalAlignment=Alignment.CenterVertically){
    TextButton(enabled=live&&mixer,onClick={unlocked=!unlocked}){Text(if(unlocked)"PEQ WRITE" else "PEQ LOCK",fontSize=11.sp)}
-   Text(if(live)"LIVE" else "HOLD",fontSize=10.sp)
+   Text(if(live)"LIVE $writeStatus" else "HOLD",fontSize=10.sp)
   }
   values?.let{v->val i=selected*3;Text(String.format(Locale.US,"Band %d  |  %.0f Hz  |  %+.1f dB  |  Q %.2f",selected+1,20*1000.0.pow(v[i].toDouble()),v[i+1]*30-15,q(v[i+2])),Modifier.align(Alignment.TopEnd).background(Color(0xCC101923)).padding(8.dp),fontSize=12.sp)}
  }
