@@ -1030,6 +1030,8 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
    }
   }}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){onLock();live=false}
  }
+ var tapAt by remember(host,bus,unlocked,live){mutableLongStateOf(0L)}
+ var tapBand by remember(host,bus,unlocked,live){mutableIntStateOf(-1)}
  val current by rememberUpdatedState(values)
  val canWrite by rememberUpdatedState(mixer&&live&&unlocked)
  Box(modifier){
@@ -1043,12 +1045,15 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
      selected=nearest
      val band=selected
      var moved=false
+     var multiTouch=false
+     val downAt=android.os.SystemClock.elapsedRealtime()
      var previous=down.position
      var span=0f
      try{
       do{
        val event=awaitPointerEvent()
        val pressed=event.changes.filter{it.pressed}
+       if(pressed.size>=2)multiTouch=true
        if(pressed.isNotEmpty()&&canWrite){
         val next=current?.toMutableList()?:v.toMutableList()
         if(pressed.size>=2){
@@ -1063,6 +1068,13 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
         if(moved){editing=true;lastEdit=android.os.SystemClock.elapsedRealtime();values=next;queue.trySend(band to next.subList(band*3,band*3+3).toList());event.changes.forEach{it.consume()}}
        }
       }while(event.changes.any{it.pressed})
+      val now=android.os.SystemClock.elapsedRealtime()
+      if(!moved&&!multiTouch&&canWrite&&distance<32.dp.toPx()&&now-downAt<250){
+       if(tapBand==band&&now-tapAt in 1L..350L){
+        val next=(current?:v).toMutableList();next[band*3+1]=.5f
+        lastEdit=now;values=next;queue.trySend(band to next.subList(band*3,band*3+3).toList());tapAt=0L;tapBand=-1
+       }else{tapAt=now;tapBand=band}
+      }else{tapAt=0L;tapBand=-1}
      }finally{editing=false;lastEdit=android.os.SystemClock.elapsedRealtime()}
     }
    }
