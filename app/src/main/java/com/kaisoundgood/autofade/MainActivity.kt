@@ -639,6 +639,9 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var gains by remember(rack,bank,activeIp) { mutableStateOf<List<Float>?>(null) }
  var online by remember(rack,bank,activeIp) { mutableStateOf(false) }
  var fbEnabled by remember { mutableStateOf(rp.getBoolean("fbEnabled",false)) }
+ var fbLabels by remember { mutableStateOf(rp.getBoolean("fb_labels",true)) }
+ var fbHeight by remember { mutableFloatStateOf(rp.getFloat("fb_height",.55f).coerceIn(.1f,1f)) }
+ LaunchedEffect(fbLabels,fbHeight){rp.edit().putBoolean("fb_labels",fbLabels).putFloat("fb_height",fbHeight).apply()}
  var fbSensitivity by remember { mutableFloatStateOf(rp.getFloat("fbSensitivity",7f)) }
  val fbSensitivityNow by rememberUpdatedState(fbSensitivity)
  var peq by remember { mutableStateOf(rp.getBoolean("peq",false)) }
@@ -823,6 +826,9 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
      TextButton(onClick={mixer=false;if(!micGranted)permission.launch(android.Manifest.permission.RECORD_AUDIO)}){Text(if(!mixer)"● MIC" else "MIC")}
      TextButton(onClick={mixer=true}){Text(if(mixer)"● M32 Follow" else "M32 Follow")}
     }
+    Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fbLabels,onCheckedChange={fbLabels=it});Text("FB Labels (Red only)")}
+    Text("FB Line Height: "+(fbHeight*100).toInt()+"%")
+    Slider(value=fbHeight,onValueChange={fbHeight=it},valueRange=.1f..1f)
     Text("FB sensitivity: "+fbSensitivity.toInt()+" dB prominence")
     Slider(value=fbSensitivity,onValueChange={fbSensitivity=it},valueRange=2f..12f)
     Text("Averaging")
@@ -847,10 +853,10 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    }
   },confirmButton={TextButton(onClick={peakMenu=false}){Text("Close")}})
   if(peq){
-   PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbStrength else emptyList(),Modifier.fillMaxWidth().weight(1f))
+   PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbStrength else emptyList(),fbLabels,fbHeight,Modifier.fillMaxWidth().weight(1f))
   } else if(geq) {
    val g=gains
-   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbStrength else emptyList(),onDragState={dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
+   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbStrength else emptyList(),fbLabels=fbLabels,fbHeight=fbHeight,onDragState={dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
     if(confirmed && online && mixer){
      lastEdit=android.os.SystemClock.elapsedRealtime()
      gains=gains?.toMutableList()?.apply{set(i,v)}
@@ -895,7 +901,7 @@ private fun readGeq(r:Int,b:Int,host:String="192.168.0.100"):List<Float> = Datag
 private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  socket.connect(InetAddress.getByName("192.168.0.100"),10023);socket.soTimeout=350;geqCheck(socket,r,b);geqSend(socket,geqPath(r,b,i),(v.coerceIn(-15f,15f)+15f)/30f)
 }}
-@Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,mode:RtaMode,history:List<List<Float>>,offset:Float,peakHold:Int,peakReset:Int,mixer:Boolean,modifier:Modifier,enabled:Boolean,fbBands:List<Float>,onDragState:(Boolean)->Unit,onSet:(Int,Float)->Unit){
+@Composable private fun GeqCanvas(levels:List<Float>,gains:List<Float>,floor:Float,mode:RtaMode,history:List<List<Float>>,offset:Float,peakHold:Int,peakReset:Int,mixer:Boolean,modifier:Modifier,enabled:Boolean,fbBands:List<Float>,fbLabels:Boolean,fbHeight:Float,onDragState:(Boolean)->Unit,onSet:(Int,Float)->Unit){
  val dragState by rememberUpdatedState(onDragState)
  val callback by rememberUpdatedState(onSet)
  val currentGains by rememberUpdatedState(gains)
@@ -921,7 +927,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  RtaMode.BAR->levels.forEachIndexed{i,db->val y=h*(1-((db-floor)/(-floor)).coerceIn(0f,1f));drawRect(heat(db,floor),Offset(i*dx+dx*.1f,y),Size(dx*.8f,h-y))}
  RtaMode.SPECTROGRAM->{val stride=max(1,(history.size+79)/80);val rows=history.filterIndexed{i,_->i%stride==0};val rh=h/rows.size.coerceAtLeast(1);rows.forEachIndexed{j,row->row.forEachIndexed{i,db->drawRect(heat(db+offset,floor),Offset(i*dx,j*rh),Size(dx+1,rh+1))}}}
  }
- drawFbMarkers(fbBands,levels,floor,false)
+ drawFbMarkers(fbBands,levels,floor,false,fbLabels,fbHeight)
  for(j in 0..6){val y=h*j/6;drawLine(Color.Gray.copy(alpha=.35f),Offset(0f,y),Offset(size.width,y))}
  gains.forEachIndexed{i,g->val x=(i+.5f)*dx;val y=h*(15f-(if(i==dragBand)dragValue else g))/30f;drawLine(Color(0xFF090A0B),Offset(x,0f),Offset(x,h),3f);drawRect(Brush.verticalGradient(listOf(Color.LightGray,Color.DarkGray,Color.LightGray),startY=y-8.dp.toPx(),endY=y+8.dp.toPx()),Offset(x-dx*.28f,y-8.dp.toPx()),Size(dx*.56f,16.dp.toPx()))}
  if(peakHold!=0 && mode!=RtaMode.SPECTROGRAM){
@@ -955,7 +961,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
 }
 
 
-@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,unlocked:Boolean,onLock:()->Unit,onLive:(Boolean)->Unit,levels:List<Float>,floor:Float,offset:Float,peakHold:Int,peakReset:Int,fb:List<Float>,modifier:Modifier){
+@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,unlocked:Boolean,onLock:()->Unit,onLive:(Boolean)->Unit,levels:List<Float>,floor:Float,offset:Float,peakHold:Int,peakReset:Int,fb:List<Float>,fbLabels:Boolean,fbHeight:Float,modifier:Modifier){
  val peaks=remember(peakHold,peakReset,mixer,host){FloatArray(31){Float.NEGATIVE_INFINITY}}
  val peakAt=remember(peakHold,peakReset,mixer,host){LongArray(31)}
  val root=String.format(Locale.US,"/bus/%02d/eq",bus)
@@ -1038,7 +1044,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
    val p=Path();p.moveTo(0f,h);levels.forEachIndexed{i,v->p.lineTo((i+.5f)*dx,h*(1-((v-floor)/(-floor)).coerceIn(0f,1f)))};p.lineTo(w,h);p.close();drawPath(p,Color(0xFF656970))
    for(i in 0..6){val y=h*i/6;drawLine(Color.Gray.copy(alpha=.4f),Offset(0f,y),Offset(w,y))}
    bandHz.forEach{hz->val x=(log10(hz/20.0)/3*w).toFloat();drawLine(Color.Gray.copy(alpha=.3f),Offset(x,0f),Offset(x,h))}
-   drawFbMarkers(fb,levels,floor,true)
+   drawFbMarkers(fb,levels,floor,true,fbLabels,fbHeight)
    values?.let{v->
     fun response(i:Int,x:Float):Float{val delta=(x-v[i*3])*ln(1000f);val width=q(v[i*3+2]).coerceAtLeast(.1f);return (v[i*3+1]*30-15)/(1+4*width*width*sinh(delta)*sinh(delta))}
     fun y(db:Float)=h*(.5f-db/30f)
@@ -1079,7 +1085,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  }
 }
 
-private fun DrawScope.drawFbMarkers(scores:List<Float>,levels:List<Float>,floor:Float,logAxis:Boolean){
+private fun DrawScope.drawFbMarkers(scores:List<Float>,levels:List<Float>,floor:Float,logAxis:Boolean,labels:Boolean,height:Float){
  val h=size.height;val w=size.width
  val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{textSize=11.dp.toPx();textAlign=android.graphics.Paint.Align.CENTER}
  scores.forEachIndexed{i,v->
@@ -1088,9 +1094,9 @@ private fun DrawScope.drawFbMarkers(scores:List<Float>,levels:List<Float>,floor:
    val x=if(logAxis)(log10(hz/20.0)/3*w).toFloat() else (i+.5f)*w/31
    val color=when{v>=.85f->Color(0xFFEF4444);v>=.60f->Color(0xFFF97316);else->Color(0xFFEAB308)}
    val strong=v>=.35f
-   val y=if(strong)(h*(1-((levels[i]-floor)/(-floor)).coerceIn(0f,1f))).coerceIn(24.dp.toPx().coerceAtMost(h),h) else h-h*.24f*v
+   val y=h-h*height.coerceIn(.1f,1f)*v.coerceIn(0f,1f)
    drawLine(color,Offset(x,h),Offset(x,y),if(strong)2.dp.toPx() else 1.5.dp.toPx())
-   if(strong){
+   if(labels&&v>=.85f){
     val label=if(hz>=1000)String.format(Locale.US,"%g kHz",hz/1000.0).replace(Regex("0+ kHz$")," kHz").replace(". kHz"," kHz") else "$hz Hz"
     val bw=(paint.measureText(label)+12.dp.toPx()).coerceAtMost(w)
     val cx=x.coerceIn(bw/2,w-bw/2)
