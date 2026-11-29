@@ -589,6 +589,10 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var gains by remember(rack,bank,activeIp) { mutableStateOf<List<Float>?>(null) }
  var online by remember(rack,bank,activeIp) { mutableStateOf(false) }
  var fbEnabled by remember { mutableStateOf(false) }
+ var fbSensitivity by remember { mutableFloatStateOf(7f) }
+ val fbSensitivityNow by rememberUpdatedState(fbSensitivity)
+ var peq by remember { mutableStateOf(false) }
+ var mixBus by remember { mutableIntStateOf(1) }
  var fbGain by remember { mutableFloatStateOf(0f) }
  val fbGainNow by rememberUpdatedState(fbGain)
  var fbBands by remember { mutableStateOf(emptyList<Int>()) }
@@ -648,7 +652,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   while(isActive){
    if(!fbEnabled){fbBands=emptyList();break}
    val snapshot=levels
-   for(i in 1..29){val v=snapshot[i];val gain=fbGainNow;val prominence=v-max(snapshot[i-1],snapshot[i+1]);scores[i]=if(v+gain> -65f && prominence>=7f) (scores[i]+1).coerceAtMost(10) else (scores[i]-2).coerceAtLeast(0)}
+   for(i in 1..29){val v=snapshot[i];val gain=fbGainNow;val prominence=v-max(snapshot[i-1],snapshot[i+1]);scores[i]=if(v+gain> -65f && prominence>=fbSensitivityNow) (scores[i]+1).coerceAtMost(10) else (scores[i]-2).coerceAtLeast(0)}
    fbBands=(1..29).filter{scores[it]>=5}.sortedByDescending{scores[it]}.take(5)
    delay(100)
   }
@@ -713,6 +717,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  Column(modifier.background(Color(0xFF101923),RoundedCornerShape(12.dp)).padding(6.dp)) {
   Row(verticalAlignment=Alignment.CenterVertically) {
    TextButton(onClick={settingsOpen=true}){Text("⚙ Settings")}
+   TextButton(onClick={peq=!peq;confirmed=false}){Text(if(peq)"PEQ" else "GEQ")}
+   if(peq){var menu by remember{mutableStateOf(false)};Box{TextButton(onClick={menu=true}){Text("Mix $mixBus")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){(1..16).forEach{n->DropdownMenuItem(text={Text("Mix $n")},onClick={mixBus=n;menu=false})}}}}
    Text(if(geq)"Rack "+rack+" "+if(bank==0)"A" else "B" else mode.name,fontSize=12.sp)
    Spacer(Modifier.width(8.dp))
    OffsetKnob(offset){offset=it}
@@ -732,6 +738,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
      TextButton(onClick={mixer=false;if(!micGranted)permission.launch(android.Manifest.permission.RECORD_AUDIO)}){Text(if(!mixer)"● MIC" else "MIC")}
      TextButton(onClick={mixer=true}){Text(if(mixer)"● M32 Follow" else "M32 Follow")}
     }
+    Text("FB sensitivity: "+fbSensitivity.toInt()+" dB prominence")
+    Slider(value=fbSensitivity,onValueChange={fbSensitivity=it},valueRange=2f..12f)
     Text("Averaging")
     Row { listOf(0,100,200,500).forEach { ms->TextButton(onClick={averaging=ms}){Text((if(averaging==ms)"● " else "")+if(ms==0)"None" else ms.toString()+" ms",fontSize=11.sp)} } }
     Row { listOf(1000,1500,2000).forEach { ms->TextButton(onClick={averaging=ms}){Text((if(averaging==ms)"● " else "")+(ms/1000f)+" sec")} } }
@@ -753,7 +761,9 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     }
    }
   },confirmButton={TextButton(onClick={peakMenu=false}){Text("Close")}})
-  if(geq) {
+  if(peq){
+   PeqPanel(activeIp,mixBus,mixer,levels.map{it+offset},floor,if(fbEnabled)fbBands else emptyList(),Modifier.fillMaxWidth().weight(1f))
+  } else if(geq) {
    val g=gains
    GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbBands else emptyList(),onDragState={dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
     if(confirmed && online && mixer){
@@ -826,6 +836,9 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  RtaMode.BAR->levels.forEachIndexed{i,db->val y=h*(1-((db-floor)/(-floor)).coerceIn(0f,1f));drawRect(heat(db,floor),Offset(i*dx+dx*.1f,y),Size(dx*.8f,h-y))}
  RtaMode.SPECTROGRAM->{val stride=max(1,(history.size+79)/80);val rows=history.filterIndexed{i,_->i%stride==0};val rh=h/rows.size.coerceAtLeast(1);rows.forEachIndexed{j,row->row.forEachIndexed{i,db->drawRect(heat(db+offset,floor),Offset(i*dx,j*rh),Size(dx+1,rh+1))}}}
  }
+ fbBands.forEach{i->val x=(i+.5f)*dx;val y=h*(1-((levels[i]-floor)/(-floor)).coerceIn(0f,1f));drawLine(Color(0xFFFFD54F),Offset(x,h),Offset(x,y),1.5.dp.toPx())}
+ for(j in 0..6){val y=h*j/6;drawLine(Color.Gray.copy(alpha=.35f),Offset(0f,y),Offset(size.width,y))}
+ gains.forEachIndexed{i,g->val x=(i+.5f)*dx;val y=h*(15f-(if(i==dragBand)dragValue else g))/30f;drawLine(Color(0xFF090A0B),Offset(x,0f),Offset(x,h),3f);drawRect(Brush.verticalGradient(listOf(Color.LightGray,Color.DarkGray,Color.LightGray),startY=y-8.dp.toPx(),endY=y+8.dp.toPx()),Offset(x-dx*.28f,y-8.dp.toPx()),Size(dx*.56f,16.dp.toPx()))}
  if(peakHold!=0 && mode!=RtaMode.SPECTROGRAM){
   val now=android.os.SystemClock.elapsedRealtime()
   levels.forEachIndexed{i,db->
@@ -835,9 +848,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
    drawLine(Color.White,Offset((i+.30f)*dx,y),Offset((i+.70f)*dx,y),1.5.dp.toPx())
   }
  }
- fbBands.forEach{i->val x=(i+.5f)*dx;val y=h*(1-((levels[i]-floor)/(-floor)).coerceIn(0f,1f));drawLine(Color(0xFFFFD54F),Offset(x,h),Offset(x,y),1.5.dp.toPx())}
- for(j in 0..6){val y=h*j/6;drawLine(Color.Gray.copy(alpha=.35f),Offset(0f,y),Offset(size.width,y))}
- gains.forEachIndexed{i,g->val x=(i+.5f)*dx;val y=h*(15f-(if(i==dragBand)dragValue else g))/30f;drawLine(Color(0xFF090A0B),Offset(x,0f),Offset(x,h),3f);drawRect(Brush.verticalGradient(listOf(Color.LightGray,Color.DarkGray,Color.LightGray),startY=y-8.dp.toPx(),endY=y+8.dp.toPx()),Offset(x-dx*.28f,y-8.dp.toPx()),Size(dx*.56f,16.dp.toPx()))}
+
  }
  val selected=if(dragBand>=0)dragBand else inspectBand
  if(selected>=0){val value=if(dragBand>=0)dragValue else gains[selected];Text(String.format(Locale.US,"%s Hz / %+.1f dB",bandHz[selected],value),Modifier.align(Alignment.TopCenter).background(Color(0xEE101923),RoundedCornerShape(6.dp)).padding(8.dp),color=Color.White,fontSize=14.sp)}
@@ -858,3 +869,55 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  }
 }
 
+
+@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,levels:List<Float>,floor:Float,fb:List<Int>,modifier:Modifier){
+ val root=String.format(Locale.US,"/bus/%02d/eq",bus)
+ var values by remember(host,bus){mutableStateOf<List<Float>?>(null)}
+ var live by remember(host,bus){mutableStateOf(false)}
+ var unlocked by remember(host,bus){mutableStateOf(false)}
+ var editing by remember(host,bus){mutableStateOf(false)}
+ var selected by remember(host,bus){mutableIntStateOf(0)}
+ val scope=rememberCoroutineScope()
+ val fields=listOf("f","g","q")
+ LaunchedEffect(host,bus,mixer){
+  while(isActive){
+   if(mixer&&!editing){
+    val result=withContext(Dispatchers.IO){runCatching{DatagramSocket().use{socket->
+     socket.connect(InetAddress.getByName(host),10023);socket.soTimeout=500
+     List(18){i->val p="$root/${i/3+1}/${fields[i%3]}";geqSend(socket,p);val(t,b)=geqReply(socket,p);require(t==",f");b.float.also{require(it in 0f..1f)}}
+    }}.getOrNull()}
+    if(!editing){if(result!=null){values=result;live=true}else{live=false;unlocked=false}}
+   }
+   delay(500)
+  }
+ }
+ Column(modifier){
+  Box(Modifier.weight(1f).fillMaxWidth()){
+   Canvas(Modifier.fillMaxSize().background(Color(0xFF15171A))){
+    val dx=size.width/31;val h=size.height
+    val p=Path();p.moveTo(0f,h);levels.forEachIndexed{i,v->p.lineTo((i+.5f)*dx,h*(1-((v-floor)/(-floor)).coerceIn(0f,1f)))};p.lineTo(size.width,h);p.close();drawPath(p,Color(0xFF656970))
+    for(i in 0..6){val y=h*i/6;drawLine(Color.Gray.copy(alpha=.4f),Offset(0f,y),Offset(size.width,y))}
+    fb.forEach{i->val x=(i+.5f)*dx;drawLine(Color.Yellow,Offset(x,h),Offset(x,h*(1-((levels[i]-floor)/(-floor)).coerceIn(0f,1f))),2f)}
+    values?.let{v->for(i in 0..5){val x=v[i*3]*size.width;val y=(1-v[i*3+1])*h;drawCircle(if(i==selected)Color.Cyan else Color.White,6.dp.toPx(),Offset(x,y))}}
+   }
+  }
+  Row(verticalAlignment=Alignment.CenterVertically){
+   TextButton(enabled=live,onClick={unlocked=!unlocked}){Text(if(unlocked)"PEQ WRITE" else "PEQ LOCK")}
+   Text(if(live)"LIVE" else "HOLD",fontSize=10.sp)
+   (0..5).forEach{i->TextButton(onClick={selected=i}){Text("B${i+1}",color=if(selected==i)Color.Cyan else Color.White)}}
+  }
+  values?.let{v->Row{
+   fields.forEachIndexed{j,label->
+    val idx=selected*3+j
+    Column(Modifier.weight(1f)){
+     val n=v[idx]
+     Text(when(j){0->"Freq "+(20*1000.0.pow(n.toDouble())).roundToInt()+" Hz";1->String.format(Locale.US,"Gain %+.1f dB",n*30-15);else->"Q normalized "+String.format(Locale.US,"%.2f",n)},fontSize=11.sp)
+     Slider(value=n,enabled=live&&unlocked,onValueChange={x->editing=true;values=values?.toMutableList()?.apply{set(idx,x)}},onValueChangeFinished={
+      val value=values?.get(idx);val p="$root/${idx/3+1}/$label"
+      scope.launch{try{if(value!=null&&live&&unlocked)withContext(Dispatchers.IO){DatagramSocket().use{socket->socket.connect(InetAddress.getByName(host),10023);geqSend(socket,p,value)}}}finally{editing=false}}
+     })
+    }
+   }
+  }}
+ }
+}
