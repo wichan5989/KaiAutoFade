@@ -14,6 +14,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import android.os.Bundle
 import android.content.ComponentName
 import android.content.Intent
@@ -877,47 +879,85 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  var unlocked by remember(host,bus){mutableStateOf(false)}
  var editing by remember(host,bus){mutableStateOf(false)}
  var selected by remember(host,bus){mutableIntStateOf(0)}
- val scope=rememberCoroutineScope()
+ var lastEdit by remember(host,bus){mutableLongStateOf(0L)}
  val fields=listOf("f","g","q")
+ val queue=remember(host,bus){kotlinx.coroutines.channels.Channel<Pair<Int,List<Float>>>(kotlinx.coroutines.channels.Channel.CONFLATED)}
+ val colors=listOf(Color.Cyan,Color.Magenta,Color(0xFFDFC96A),Color(0xFFFFA000),Color(0xFFEF5350),Color(0xFF66BB6A))
+ fun q(n:Float)=10.0.pow(1.0-2.0*n).toFloat()
  LaunchedEffect(host,bus,mixer){
   while(isActive){
-   if(mixer&&!editing){
+   if(mixer&&!editing&&android.os.SystemClock.elapsedRealtime()-lastEdit>500){
+    val stamp=lastEdit
     val result=withContext(Dispatchers.IO){runCatching{DatagramSocket().use{socket->
      socket.connect(InetAddress.getByName(host),10023);socket.soTimeout=500
      List(18){i->val p="$root/${i/3+1}/${fields[i%3]}";geqSend(socket,p);val(t,b)=geqReply(socket,p);require(t==",f");b.float.also{require(it in 0f..1f)}}
     }}.getOrNull()}
-    if(!editing){if(result!=null){values=result;live=true}else{live=false;unlocked=false}}
+    if(!editing&&stamp==lastEdit){if(result!=null){values=result;live=true}else{live=false;unlocked=false}}
    }
    delay(500)
   }
  }
- Column(modifier){
-  Box(Modifier.weight(1f).fillMaxWidth()){
-   Canvas(Modifier.fillMaxSize().background(Color(0xFF15171A))){
-    val dx=size.width/31;val h=size.height
-    val p=Path();p.moveTo(0f,h);levels.forEachIndexed{i,v->p.lineTo((i+.5f)*dx,h*(1-((v-floor)/(-floor)).coerceIn(0f,1f)))};p.lineTo(size.width,h);p.close();drawPath(p,Color(0xFF656970))
-    for(i in 0..6){val y=h*i/6;drawLine(Color.Gray.copy(alpha=.4f),Offset(0f,y),Offset(size.width,y))}
-    fb.forEach{i->val x=(i+.5f)*dx;drawLine(Color.Yellow,Offset(x,h),Offset(x,h*(1-((levels[i]-floor)/(-floor)).coerceIn(0f,1f))),2f)}
-    values?.let{v->for(i in 0..5){val x=v[i*3]*size.width;val y=(1-v[i*3+1])*h;drawCircle(if(i==selected)Color.Cyan else Color.White,6.dp.toPx(),Offset(x,y))}}
-   }
-  }
-  Row(verticalAlignment=Alignment.CenterVertically){
-   TextButton(enabled=live,onClick={unlocked=!unlocked}){Text(if(unlocked)"PEQ WRITE" else "PEQ LOCK")}
-   Text(if(live)"LIVE" else "HOLD",fontSize=10.sp)
-   (0..5).forEach{i->TextButton(onClick={selected=i}){Text("B${i+1}",color=if(selected==i)Color.Cyan else Color.White)}}
-  }
-  values?.let{v->Row{
-   fields.forEachIndexed{j,label->
-    val idx=selected*3+j
-    Column(Modifier.weight(1f)){
-     val n=v[idx]
-     Text(when(j){0->"Freq "+(20*1000.0.pow(n.toDouble())).roundToInt()+" Hz";1->String.format(Locale.US,"Gain %+.1f dB",n*30-15);else->"Q normalized "+String.format(Locale.US,"%.2f",n)},fontSize=11.sp)
-     Slider(value=n,enabled=live&&unlocked,onValueChange={x->editing=true;values=values?.toMutableList()?.apply{set(idx,x)}},onValueChangeFinished={
-      val value=values?.get(idx);val p="$root/${idx/3+1}/$label"
-      scope.launch{try{if(value!=null&&live&&unlocked)withContext(Dispatchers.IO){DatagramSocket().use{socket->socket.connect(InetAddress.getByName(host),10023);geqSend(socket,p,value)}}}finally{editing=false}}
-     })
+ LaunchedEffect(host,bus,mixer,unlocked,live){
+  if(!mixer||!unlocked||!live)return@LaunchedEffect
+  try{withContext(Dispatchers.IO){DatagramSocket().use{socket->
+   socket.connect(InetAddress.getByName(host),10023)
+   for((band,v) in queue){fields.forEachIndexed{j,f->geqSend(socket,"$root/${band+1}/$f",v[j])};delay(40)}
+  }}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){unlocked=false;live=false}
+ }
+ val current by rememberUpdatedState(values)
+ val canWrite by rememberUpdatedState(mixer&&live&&unlocked)
+ Box(modifier){
+  Canvas(Modifier.fillMaxSize().background(Color(0xFF15171A)).pointerInput(host,bus,mixer,unlocked,live){
+   awaitEachGesture {
+    val down=awaitFirstDown(requireUnconsumed=false)
+    val v=current
+    if(v!=null){
+     val nearest=(0..5).minByOrNull{i->val x=v[i*3]*size.width;val y=(1-v[i*3+1])*size.height;(Offset(x,y)-down.position).getDistance()}?:0
+     val distance=(Offset(v[nearest*3]*size.width,(1-v[nearest*3+1])*size.height)-down.position).getDistance()
+     if(distance<40.dp.toPx())selected=nearest
+     val band=selected
+     var moved=false
+     var previous=down.position
+     var span=0f
+     try{
+      do{
+       val event=awaitPointerEvent()
+       val pressed=event.changes.filter{it.pressed}
+       if(pressed.isNotEmpty()&&canWrite){
+        val next=current?.toMutableList()?:v.toMutableList()
+        if(pressed.size>=2){
+         val d=(pressed[0].position-pressed[1].position).getDistance()
+         if(span>0f&&d>0f){next[band*3+2]=(next[band*3+2]+(ln(d/span)/ln(100f))).coerceIn(0f,1f);moved=true}
+         span=d;previous=pressed[0].position
+        }else{
+         val pos=pressed[0].position
+         if(span==0f&&distance<40.dp.toPx()&&(pos-previous).getDistance()>0.5f){next[band*3]=(next[band*3]+(pos.x-previous.x)/size.width).coerceIn(0f,1f);next[band*3+1]=(next[band*3+1]-(pos.y-previous.y)/size.height).coerceIn(0f,1f);moved=true}
+         previous=pos;span=0f
+        }
+        if(moved){editing=true;lastEdit=android.os.SystemClock.elapsedRealtime();values=next;queue.trySend(band to next.subList(band*3,band*3+3).toList());event.changes.forEach{it.consume()}}
+       }
+      }while(event.changes.any{it.pressed})
+     }finally{editing=false;lastEdit=android.os.SystemClock.elapsedRealtime()}
     }
    }
-  }}
+  }){
+   val dx=size.width/31;val h=size.height;val w=size.width
+   val p=Path();p.moveTo(0f,h);levels.forEachIndexed{i,v->p.lineTo((i+.5f)*dx,h*(1-((v-floor)/(-floor)).coerceIn(0f,1f)))};p.lineTo(w,h);p.close();drawPath(p,Color(0xFF656970))
+   for(i in 0..6){val y=h*i/6;drawLine(Color.Gray.copy(alpha=.4f),Offset(0f,y),Offset(w,y))}
+   bandHz.forEach{hz->val x=(log10(hz/20.0)/3*w).toFloat();drawLine(Color.Gray.copy(alpha=.3f),Offset(x,0f),Offset(x,h))}
+   fb.forEach{i->val x=(i+.5f)*dx;drawLine(Color.Yellow,Offset(x,h),Offset(x,h*(1-((levels[i]-floor)/(-floor)).coerceIn(0f,1f))),2f)}
+   values?.let{v->
+    fun response(i:Int,x:Float):Float{val delta=(x-v[i*3])*ln(1000f);val width=q(v[i*3+2]).coerceAtLeast(.1f);return (v[i*3+1]*30-15)/(1+4*width*width*sinh(delta)*sinh(delta))}
+    fun y(db:Float)=h*(.5f-db/30f)
+    for(i in 0..5){val curve=Path();curve.moveTo(0f,h/2);for(k in 0..240){val x=k/240f;curve.lineTo(x*w,y(response(i,x)))};curve.lineTo(w,h/2);curve.close();drawPath(curve,colors[i].copy(alpha=.24f))}
+    val total=Path();for(k in 0..240){val x=k/240f;val yy=y((0..5).sumOf{response(it,x).toDouble()}.toFloat());if(k==0)total.moveTo(0f,yy)else total.lineTo(x*w,yy)};drawPath(total,Color(0xFFFFD54F),style=Stroke(2.dp.toPx()))
+    for(i in 0..5){val point=Offset(v[i*3]*w,(1-v[i*3+1])*h);drawCircle(colors[i],9.dp.toPx(),point);if(i==selected)drawCircle(Color.White,13.dp.toPx(),point,style=Stroke(2.dp.toPx()))}
+   }
+  }
+  Row(Modifier.align(Alignment.TopStart).background(Color(0xCC101923)),verticalAlignment=Alignment.CenterVertically){
+   TextButton(enabled=live&&mixer,onClick={unlocked=!unlocked}){Text(if(unlocked)"PEQ WRITE" else "PEQ LOCK",fontSize=11.sp)}
+   Text(if(live)"LIVE" else "HOLD",fontSize=10.sp)
+  }
+  values?.let{v->val i=selected*3;Text(String.format(Locale.US,"Band %d  |  %.0f Hz  |  %+.1f dB  |  Q %.2f",selected+1,20*1000.0.pow(v[i].toDouble()),v[i+1]*30-15,q(v[i+2])),Modifier.align(Alignment.TopEnd).background(Color(0xCC101923)).padding(8.dp),fontSize=12.sp)}
  }
 }
