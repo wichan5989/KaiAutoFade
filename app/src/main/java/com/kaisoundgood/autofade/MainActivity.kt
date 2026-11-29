@@ -2,6 +2,7 @@ package com.kaisoundgood.autofade
 import java.net.*
 import java.nio.*
 import kotlin.math.*
+import androidx.compose.animation.core.animateFloat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
@@ -72,6 +73,10 @@ class MainActivity : ComponentActivity() {
    var clockStyle by remember { mutableIntStateOf(prefs.getInt("clock_style",0)) }
    var fadeSeconds by remember { mutableIntStateOf(prefs.getInt("shortcut_seconds",5)) }
    var shortcutJob by remember { mutableStateOf<Job?>(null) }
+   var fbFlash by remember { mutableStateOf(prefs.getBoolean("fb_flash",false)) }
+   var fadeFlash by remember { mutableStateOf(prefs.getBoolean("fade_flash",true)) }
+   var fbAlert by remember { mutableStateOf(false) }
+   var fadeUp by remember { mutableStateOf(false) }
    var shortcutActive by remember { mutableStateOf(false) }
    val scope=rememberCoroutineScope()
    var clock by remember { mutableStateOf("00:00:00") }
@@ -115,6 +120,7 @@ class MainActivity : ComponentActivity() {
    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat().coerceAtLeast(1f)
    fun shortcut(percent:Int) {
     if(armedAt>0L || fadeStatus=="FADING") return
+    fadeUp=percent>0
     shortcutJob?.cancel()
     shortcutJob=scope.launch {
      shortcutActive=true
@@ -168,6 +174,8 @@ class MainActivity : ComponentActivity() {
       Text("Shutdown ยังไม่ยืนยันจากเครื่องจริง",fontSize=12.sp)
     }},confirmButton={TextButton(onClick={timerSettings=false}){Text("เสร็จสิ้น")}})
     if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
+        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fbFlash,onCheckedChange={fbFlash=it;prefs.edit().putBoolean("fb_flash",it).apply()});Text("FB Flash")}
+        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fadeFlash,onCheckedChange={fadeFlash=it;prefs.edit().putBoolean("fade_flash",it).apply()});Text("Fade Flash")}
         Text("รูปแบบนาฬิกา")
         listOf("Modern Bold","Digital LED","Minimal","Flip style").forEachIndexed { i,name ->
          Row(verticalAlignment=Alignment.CenterVertically) {
@@ -199,6 +207,7 @@ class MainActivity : ComponentActivity() {
  }) { Text("ถอนการติดตั้ง (เปิดข้อมูลแอป)") }
  TextButton(onClick={options=false;setup=true}) { Text("ตรวจสอบสิทธิ์") }
  }},confirmButton={TextButton(onClick={options=false}) { Text("เสร็จสิ้น") }})
+    Box(Modifier.fillMaxSize()){
     Surface(Modifier.fillMaxSize(), color=MaterialTheme.colorScheme.background) {
      if(setup) {
       Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement=Arrangement.Center) {
@@ -279,7 +288,7 @@ class MainActivity : ComponentActivity() {
           Text((volume/max*100).toInt().toString()+"%",fontSize=12.sp)
           TextButton(enabled=armedAt==0L,onClick={lockAfter=!lockAfter;if(lockAfter&&!adminReady)setup=true}){Text(if(lockAfter)"LOCK ON" else "LOCK OFF",fontSize=10.sp)}
          }
-         RtaMonitor(Modifier.fillMaxWidth().weight(1f))
+         RtaMonitor(Modifier.fillMaxWidth().weight(1f),fbFlash,{fbFlash=it;prefs.edit().putBoolean("fb_flash",it).apply()},{fbAlert=it})
         }
         if(!standby && !rtaPage) Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
          Column(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF19283D),Color(0xFF080C16),Color(0xFF102035))),RoundedCornerShape(20.dp)).border(1.dp,Color(0xFF356A9B),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
@@ -311,6 +320,10 @@ class MainActivity : ComponentActivity() {
       }
      }
     }
+    val alertColor=when{fadeFlash&&fadeStatus=="M32_SEQUENCE"->Color(0xFFFF9800);fadeFlash&&fadeStatus=="FADING"->Color.Red;fadeFlash&&shortcutActive->if(fadeUp)Color(0xFF36D6BC) else Color.Red;fbFlash&&fbAlert&&rtaPage&&!standby->Color.Yellow;else->null}
+    alertColor?.let{ScreenPulse(it)}
+    }
+
    }
   }
  }
@@ -568,7 +581,7 @@ private fun heat(db:Float, floor:Float):Color {
 
 
 private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,630,800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000)
-@Composable private fun RtaMonitor(modifier:Modifier) {
+@Composable private fun RtaMonitor(modifier:Modifier,fbFlash:Boolean,onFbFlash:(Boolean)->Unit,onFbAlert:(Boolean)->Unit) {
  val context=LocalContext.current
  var micGranted by remember { mutableStateOf(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED) }
  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){micGranted=it}
@@ -594,10 +607,13 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var fbSensitivity by remember { mutableFloatStateOf(7f) }
  val fbSensitivityNow by rememberUpdatedState(fbSensitivity)
  var peq by remember { mutableStateOf(false) }
+ var peqLive by remember { mutableStateOf(false) }
  var mixBus by remember { mutableIntStateOf(1) }
  var fbGain by remember { mutableFloatStateOf(0f) }
  val fbGainNow by rememberUpdatedState(fbGain)
  var fbBands by remember { mutableStateOf(emptyList<Int>()) }
+ LaunchedEffect(fbEnabled,fbBands){onFbAlert(fbEnabled&&fbBands.isNotEmpty())}
+ DisposableEffect(Unit){onDispose{onFbAlert(false)}}
  var eqStatus by remember { mutableStateOf("GEQ: Sync required") }
  var pending by remember { mutableStateOf<Pair<Int,Float>?>(null) }
  var confirmed by remember { mutableStateOf(false) }
@@ -618,14 +634,14 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     val result=withContext(Dispatchers.IO){runCatching{readGeq(r,b,host)}}
     if(!dragActive && started==lastEdit){
      if(result.isSuccess){gains=result.getOrNull();online=true;failures=0;eqStatus="GEQ LIVE"}
-     else {failures++;eqStatus="GEQ HOLD · retry $failures";if(failures>=2){online=false;confirmed=false}}
+     else {failures++;eqStatus="GEQ HOLD · retry $failures";if(failures>=2){online=false;if(!peq)confirmed=false}}
     }
    }
    delay(if(failures>0)500 else 350)
   }
  }
- LaunchedEffect(edits,confirmed){
-  if(!confirmed || !mixer)return@LaunchedEffect
+ LaunchedEffect(edits,confirmed,peq){
+  if(!confirmed || !mixer || peq)return@LaunchedEffect
   val r=rack;val b=bank;val host=activeIp
   try {
    withContext(Dispatchers.IO){
@@ -720,15 +736,16 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   Row(verticalAlignment=Alignment.CenterVertically) {
    TextButton(onClick={settingsOpen=true}){Text("⚙ Settings")}
    TextButton(onClick={peq=!peq;confirmed=false}){Text(if(peq)"PEQ" else "GEQ")}
-   if(peq){var menu by remember{mutableStateOf(false)};Box{TextButton(onClick={menu=true}){Text("Mix $mixBus")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){(1..16).forEach{n->DropdownMenuItem(text={Text("Mix $n")},onClick={mixBus=n;menu=false})}}}}
+   if(peq){var menu by remember{mutableStateOf(false)};Box{TextButton(onClick={menu=true}){Text("Mix $mixBus")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){(1..16).forEach{n->DropdownMenuItem(text={Text("Mix $n")},onClick={mixBus=n;confirmed=false;peqLive=false;menu=false})}}}}
    Text(if(geq)"Rack "+rack+" "+if(bank==0)"A" else "B" else mode.name,fontSize=12.sp)
    Spacer(Modifier.width(8.dp))
    OffsetKnob(offset){offset=it}
    TextButton(onClick={peakMenu=true}){Text("Peak: "+peakLabels[peakTimes.indexOf(peakHold)],fontSize=11.sp)}
    TextButton(onClick={syncRequest++}){Text("Sync",fontSize=11.sp)}
    TextButton(onClick={fbEnabled=!fbEnabled}){Text(if(fbEnabled)"FB "+fbBands.size else "FB OFF",color=if(fbEnabled)Color.Yellow else Color.Gray,fontSize=11.sp)}
+   TextButton(onClick={onFbFlash(!fbFlash)}){Text(if(fbFlash)"FLASH ON" else "FLASH OFF",fontSize=10.sp)}
    OffsetKnob(fbGain,label="FB",minimum=-20f,maximum=60f,tint=Color(0xFFFFD54F)){fbGain=it}
-   TextButton(enabled=online&&gains!=null&&mixer,onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "LOCK",color=if(confirmed)Color(0xFF36D6BC) else Color(0xFFFFBB64),fontSize=11.sp)}
+   TextButton(enabled=mixer&&(if(peq)peqLive else online&&gains!=null),onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "LOCK",color=if(confirmed)Color(0xFF36D6BC) else Color(0xFFFFBB64),fontSize=11.sp)}
    Text(eqStatus,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
    Text(status,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
    TextButton(onClick={frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze")}
@@ -764,7 +781,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    }
   },confirmButton={TextButton(onClick={peakMenu=false}){Text("Close")}})
   if(peq){
-   PeqPanel(activeIp,mixBus,mixer,levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbBands else emptyList(),Modifier.fillMaxWidth().weight(1f))
+   PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbBands else emptyList(),Modifier.fillMaxWidth().weight(1f))
   } else if(geq) {
    val g=gains
    GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbBands else emptyList(),onDragState={dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
@@ -872,13 +889,13 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
 }
 
 
-@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,levels:List<Float>,floor:Float,offset:Float,peakHold:Int,peakReset:Int,fb:List<Int>,modifier:Modifier){
+@Composable private fun PeqPanel(host:String,bus:Int,mixer:Boolean,unlocked:Boolean,onLock:()->Unit,onLive:(Boolean)->Unit,levels:List<Float>,floor:Float,offset:Float,peakHold:Int,peakReset:Int,fb:List<Int>,modifier:Modifier){
  val peaks=remember(peakHold,peakReset,mixer,host){FloatArray(31){Float.NEGATIVE_INFINITY}}
  val peakAt=remember(peakHold,peakReset,mixer,host){LongArray(31)}
  val root=String.format(Locale.US,"/bus/%02d/eq",bus)
  var values by remember(host,bus){mutableStateOf<List<Float>?>(null)}
  var live by remember(host,bus){mutableStateOf(false)}
- var unlocked by remember(host,bus){mutableStateOf(false)}
+ LaunchedEffect(live){onLive(live);if(!live)onLock()}
  var editing by remember(host,bus){mutableStateOf(false)}
  var writeStatus by remember(host,bus){mutableStateOf("")}
  var selected by remember(host,bus){mutableIntStateOf(0)}
@@ -895,7 +912,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
      socket.connect(InetAddress.getByName(host),10023);socket.soTimeout=500
      List(18){i->val p="$root/${i/3+1}/${fields[i%3]}";geqSend(socket,p);val(t,b)=geqReply(socket,p);require(t==",f");b.float.also{require(it in 0f..1f)}}
     }}.getOrNull()}
-    if(!editing&&stamp==lastEdit){if(result!=null){values=result;live=true}else{live=false;unlocked=false}}
+    if(!editing&&stamp==lastEdit){if(result!=null){values=result;live=true}else{live=false;onLock()}}
    }
    delay(500)
   }
@@ -912,7 +929,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
      withContext(Dispatchers.Main){writeStatus=if(actual.indices.all{ kotlin.math.abs(actual[it]-v[it])<0.025f })"WRITE OK" else "READBACK differs"}
     }
    }
-  }}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){unlocked=false;live=false}
+  }}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){onLock();live=false}
  }
  val current by rememberUpdatedState(values)
  val canWrite by rememberUpdatedState(mixer&&live&&unlocked)
@@ -974,9 +991,15 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
    }
   }
   Row(Modifier.align(Alignment.TopStart).background(Color(0xCC101923)),verticalAlignment=Alignment.CenterVertically){
-   TextButton(enabled=live&&mixer,onClick={unlocked=!unlocked}){Text(if(unlocked)"PEQ WRITE" else "PEQ LOCK",fontSize=11.sp)}
+   Text("PEQ",fontSize=11.sp)
    Text(if(live)"LIVE $writeStatus" else "HOLD",fontSize=10.sp)
   }
   values?.let{v->val i=selected*3;Text(String.format(Locale.US,"Band %d  |  %.0f Hz  |  %+.1f dB  |  Q %.2f",selected+1,20*1000.0.pow(v[i].toDouble()),v[i+1]*30-15,q(v[i+2])),Modifier.align(Alignment.TopEnd).background(Color(0xCC101923)).padding(8.dp),fontSize=12.sp)}
  }
+}
+
+@Composable private fun ScreenPulse(color:Color){
+ val transition=androidx.compose.animation.core.rememberInfiniteTransition(label="screen alert")
+ val alpha by transition.animateFloat(initialValue=.12f,targetValue=.8f,animationSpec=androidx.compose.animation.core.infiniteRepeatable(animation=androidx.compose.animation.core.tween(300),repeatMode=androidx.compose.animation.core.RepeatMode.Reverse),label="alert")
+ Canvas(Modifier.fillMaxSize()){drawRect(color.copy(alpha=alpha),style=Stroke(8.dp.toPx()));drawRect(color.copy(alpha=alpha*.16f),style=Stroke(22.dp.toPx()))}
 }
