@@ -139,6 +139,18 @@ class MainActivity : ComponentActivity() {
    var fadeStatus by remember { mutableStateOf("IDLE") }
    var lastResult by remember { mutableStateOf("") }
    var countdown by remember { mutableStateOf("--:--:--") }
+   var backupMessage by remember { mutableStateOf("") }
+   var restoreData by remember { mutableStateOf<String?>(null) }
+   fun backupIdle()=prefs.getLong("active_target",0L)==0L&&!shortcutActive&&prefs.getString("active_status","") !in listOf("FADING","M32_SEQUENCE")
+   val backupPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
+    if(uri!=null)backupMessage=runCatching{val data=org.json.JSONObject().put("format","KaiAutoFade").put("version",1)
+     for(group in listOf("fade_settings","rta_settings")){val obj=org.json.JSONObject();getSharedPreferences(group,MODE_PRIVATE).all.forEach{(k,v)->if(k in backupKeys(group))obj.put(k,v)};data.put(group,obj)}
+     requireNotNull(contentResolver.openOutputStream(uri,"wt")).use{it.write(data.toString(2).toByteArray(Charsets.UTF_8))};"Backup saved"
+    }.getOrElse{"Backup failed: "+it.message}
+   }
+   val restorePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+    if(uri!=null)runCatching{require(backupIdle());val bytes=requireNotNull(contentResolver.openInputStream(uri)).use{it.readBytes().also{b->require(b.size<=262144)}};require(bytes.size<=262144);val raw=String(bytes,Charsets.UTF_8);validateKaiBackup(raw);restoreData=raw}.onFailure{backupMessage="Restore failed: "+it.message}
+   }
    fun arm(at:Long,test:Boolean) { if(!test && lockAfter && !admin.isAdminActive(adminComponent)){setup=true;return}; startForegroundService(Intent(this@MainActivity,FadeService::class.java).putExtra("target",at).putExtra("test",test).putExtra("repeat",repeatDaily).putExtra("lock",lockAfter)); armedAt=at; fadeStatus="ARMED" }
    fun mediaToggle() {
     if(fadeStatus=="FADING") return
@@ -206,12 +218,19 @@ class MainActivity : ComponentActivity() {
       Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=m32Shutdown,enabled=m32Fade,onCheckedChange={m32Shutdown=it;prefs.edit().putBoolean("m32_shutdown",it).apply()});Text("ขอ Shutdown M32")}
       Text("Shutdown ยังไม่ยืนยันจากเครื่องจริง",fontSize=12.sp)
     }},confirmButton={TextButton(onClick={timerSettings=false}){Text("เสร็จสิ้น")}})
+    if(backupMessage.isNotEmpty())AlertDialog(onDismissRequest={backupMessage=""},title={Text("Backup / Restore")},text={Text(backupMessage)},confirmButton={TextButton(onClick={backupMessage=""}){Text("OK")}})
+    restoreData?.let{raw->AlertDialog(onDismissRequest={restoreData=null},title={Text("Restore Settings")},text={Text("แทนที่การตั้งค่าแอปจากไฟล์ ไม่กู้คืน Timer ที่กำลังทำงาน และปิด EQ WRITE เพื่อความปลอดภัย")},confirmButton={TextButton(onClick={
+     restoreData=null
+     if(backupIdle())runCatching{val data=validateKaiBackup(raw);for(group in listOf("fade_settings","rta_settings")){val editor=getSharedPreferences(group,MODE_PRIVATE).edit();backupKeys(group).forEach{editor.remove(it)};val obj=data.getJSONObject(group);obj.keys().forEach{k->if(k in backupKeys(group)){when(val v=obj.get(k)){is Boolean->editor.putBoolean(k,v);is String->editor.putString(k,v);is Number->if(k in backupFloatKeys)editor.putFloat(k,v.toFloat())else editor.putInt(k,v.toInt())}}};if(group=="rta_settings")editor.putBoolean("write_wanted",false);check(editor.commit())};recreate()}.onFailure{backupMessage="Restore failed: "+it.message}
+    }){Text("Restore")}},dismissButton={TextButton(onClick={restoreData=null}){Text("Cancel")}})}
     if(resetConfirm) AlertDialog(onDismissRequest={resetConfirm=false},title={Text("คืนค่าเริ่มต้น")},text={Text("ล้างการตั้งค่าแอปเท่านั้น ไม่เปลี่ยนค่า EQ บน M32")},confirmButton={TextButton(onClick={if(armedAt==0L&&!shortcutActive){prefs.edit().clear().putBoolean("setup_done",true).commit();getSharedPreferences("rta_settings",MODE_PRIVATE).edit().clear().commit();recreate()};resetConfirm=false}){Text("รีเซ็ต")}},dismissButton={TextButton(onClick={resetConfirm=false}){Text("ยกเลิก")}})
     if(bandEditor) AlertDialog(onDismissRequest={bandEditor=false},title={Text("Live Band Schedule")},text={OutlinedTextField(value=bandDraft,onValueChange={bandDraft=it},modifier=Modifier.fillMaxWidth().height(300.dp),label={Text("ตารางวงรายสัปดาห์")})},confirmButton={TextButton(onClick={bandSchedule=bandDraft;bandEditor=false}){Text("บันทึก")}},dismissButton={TextButton(onClick={bandEditor=false}){Text("ยกเลิก")}})
     if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fbFlash,onCheckedChange={fbFlash=it;prefs.edit().putBoolean("fb_flash",it).apply()});Text("FB Flash")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fadeFlash,onCheckedChange={fadeFlash=it;prefs.edit().putBoolean("fade_flash",it).apply()});Text("Fade Flash")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=playingFlash,onCheckedChange={playingFlash=it});Text("Playing Flash")}
+        TextButton(onClick={backupPicker.launch("KaiAutoFade-settings.json")}){Text("Backup Settings")}
+        TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={if(backupIdle())restorePicker.launch(arrayOf("application/json","text/plain"))}){Text("Restore Settings")}
         TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={resetConfirm=true}){Text("คืนค่าเริ่มต้นของแอป",color=Color(0xFFFFBB64))}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=animatedLogo,onCheckedChange={animatedLogo=it});Text("Animated Logo")}
         TextButton(onClick={logoPicker.launch(arrayOf("image/gif"))}){Text(if(logoFile.exists()) "เปลี่ยนไฟล์ GIF โลโก้" else "เลือกไฟล์ GIF โลโก้ (ยังไม่ได้เลือก)")}
@@ -1371,4 +1390,14 @@ private fun DrawScope.drawRtaReference(reference:List<Float>?,floor:Float,logAxi
  if(reference==null||reference.size!=31)return
  val p=Path();reference.forEachIndexed{i,v->val x=if(logAxis)(log10(bandHz[i]/20.0)/3*size.width).toFloat() else (i+.5f)*size.width/31;val y=size.height*(1-((v-floor)/(-floor)).coerceIn(0f,1f));if(i==0)p.moveTo(x,y)else p.lineTo(x,y)}
  drawPath(p,Color.Cyan.copy(alpha=.75f),style=Stroke(1.dp.toPx(),pathEffect=androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(),4.dp.toPx()))))
+}
+
+private val backupFloatKeys=setOf("alert_width","alert_speed","alert_brightness","fbHeight","fb_height","fbSensitivity","fbGain","offset","floor")
+private val backupBooleanKeys=setOf("animated_logo","fb_flash","fade_flash","single_alert_color","alert_enabled","playing_flash","rta_page","m32_fade","m32_shutdown","lock","repeat","mixer","geq","fbEnabled","fb_labels","peq")
+private val backupStringKeys=setOf("band_schedule","m32_fader","ip","mode","style")
+private fun backupKeys(group:String)=if(group=="fade_settings")setOf("animated_logo","band_schedule","clock_style","shortcut_seconds","fb_flash","fade_flash","single_alert_color","alert_color_index","alert_enabled","alert_width","alert_speed","alert_brightness","alert_style","alert_position","playing_flash","rta_page","m32_fade","m32_fader","m32_shutdown","lock","hour","minute","repeat")else setOf("mixer","ip","geq","averaging","peakHold","offset","rack","bank","fbEnabled","fbSensitivity","fb_labels","fb_height","peq","mixBus","fbGain","floor","seconds","mode","style")
+private fun validateKaiBackup(raw:String):org.json.JSONObject{
+ val data=org.json.JSONObject(raw);require(data.getString("format")=="KaiAutoFade"&&data.getInt("version")==1)
+ for(group in listOf("fade_settings","rta_settings")){val obj=data.getJSONObject(group);obj.keys().forEach{k->if(k in backupKeys(group)){val v=obj.get(k);require(when(k){in backupBooleanKeys->v is Boolean;in backupStringKeys->v is String;else->v is Number&&v.toDouble().isFinite()});if(v is Number){val range=when(k){"hour"->0.0..23.0;"minute"->0.0..59.0;"rack"->1.0..8.0;"bank"->0.0..1.0;"mixBus"->1.0..16.0;"shortcut_seconds"->1.0..15.0;"alert_width"->1.0..12.0;"alert_speed"->.25..2.0;"alert_brightness","fb_height"->.1..1.0;"floor"->-120.0..-30.0;else->-10000.0..10000.0};require(v.toDouble() in range)}}}}
+ return data
 }
