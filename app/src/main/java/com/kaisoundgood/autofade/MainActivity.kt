@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
     if(uri!=null){runCatching{contentResolver.openInputStream(uri)?.use{input->logoFile.outputStream().use{input.copyTo(it)}}};logoRevision++}
    }
    LaunchedEffect(animatedLogo){prefs.edit().putBoolean("animated_logo",animatedLogo).apply()}
-   var bandSchedule by remember { mutableStateOf(prefs.getString("band_schedule",DEFAULT_BANDS) ?: DEFAULT_BANDS) }
+   var bandSchedule by remember { mutableStateOf((prefs.getString("band_schedule",DEFAULT_BANDS) ?: DEFAULT_BANDS).let{if(it.trim()==PREVIOUS_DEFAULT_BANDS.trim())DEFAULT_BANDS else it}) }
    var bandEditor by remember { mutableStateOf(false) }
    var bandDraft by remember { mutableStateOf("") }
    LaunchedEffect(bandSchedule){prefs.edit().putString("band_schedule",bandSchedule).apply()}
@@ -1136,7 +1136,7 @@ private fun DrawScope.drawFbMarkers(scores:List<Float>,levels:List<Float>,floor:
  }
 }
 
-private const val DEFAULT_BANDS = """อา
+private const val PREVIOUS_DEFAULT_BANDS = """อา
 22.30-00.00 2017
 00.30-02.00 All My Eye
 02.30-04.00 Volume 9
@@ -1159,6 +1159,40 @@ private const val DEFAULT_BANDS = """อา
 
 พฤ
 22.30-00.00 Acacias
+00.30-02.00 Nine
+02.30-04.00 2017
+
+ศ
+22.30-00.00 Donut
+00.30-02.00 Men 4 Rent
+02.30-04.00 All Night
+
+ส
+22.30-00.00 Impirate
+00.30-02.00 Nine
+02.30-04.00 Eazypass"""
+private const val DEFAULT_BANDS = """อา
+22.00-23.30 Give
+00.30-02.00 All My Eye
+02.30-04.00 Volume 9
+
+จ
+22.00-23.30 aui
+00.30-02.00 Whats up
+02.30-04.00 Downtown
+
+อ
+22.00-23.30 UP
+00.30-02.00 All MyEye
+02.30-04.00 Men 4 Rent
+
+พ
+22.00-23.30 Jack
+00.30-02.00 Donut
+02.30-04.00 Absolute
+
+พฤ
+22.00-23.30 EST
 00.30-02.00 Nine
 02.30-04.00 2017
 
