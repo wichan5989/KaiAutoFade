@@ -753,12 +753,20 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     DatagramSocket().use { socket ->
      socket.connect(InetAddress.getByName(host),10023);socket.soTimeout=350;geqCheck(socket,r,b)
      for(edit in edits){
-      geqSend(socket,geqPath(r,b,edit.first),(edit.second.coerceIn(-15f,15f)+15f)/30f)
+      val path=geqPath(r,b,edit.first)
+      val expected=(edit.second.coerceIn(-15f,15f)+15f)/30f
+      geqSend(socket,path,expected)
       delay(40)
+      geqSend(socket,path)
+      val(tag,reply)=geqReply(socket,path)
+      require(tag==",f")
+      val actual=reply.float
+      require(actual in 0f..1f && kotlin.math.abs(actual-expected)<=0.018f){"GEQ readback differs"}
+      withContext(Dispatchers.Main){eqStatus="GEQ WRITE OK"}
      }
     }
    }
-  } catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){online=false;confirmed=false;eqStatus="GEQ write failed · reconnecting"}
+  } catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){writeWanted=false;online=false;confirmed=false;eqStatus="GEQ verify failed · LOCK"}
  }
  val modeNow by rememberUpdatedState(mode)
  val geqNow by rememberUpdatedState(geq)
@@ -1128,10 +1136,11 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
     delay(40)
     if(true){
      val actual=fields.map{f->val p="$root/${band+1}/$f";geqSend(socket,p);val(t,b)=geqReply(socket,p);require(t==",f");b.float}
-     withContext(Dispatchers.Main){writeStatus=if(actual.indices.all{ kotlin.math.abs(actual[it]-v[it])<0.025f })"WRITE OK" else "READBACK differs"}
+     require(actual.indices.all{actual[it] in 0f..1f && kotlin.math.abs(actual[it]-v[it])<0.025f}){"PEQ readback differs"}
+     withContext(Dispatchers.Main){writeStatus="WRITE OK"}
     }
    }
-  }}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){onLock();live=false}
+  }}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){writeStatus="VERIFY FAILED";onLock();live=false}
  }
  var tapAt by remember(host,bus,unlocked,live){mutableLongStateOf(0L)}
  var tapBand by remember(host,bus,unlocked,live){mutableIntStateOf(-1)}
