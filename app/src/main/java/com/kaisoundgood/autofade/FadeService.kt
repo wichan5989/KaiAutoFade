@@ -17,18 +17,26 @@ class FadeService : Service() {
  private var test=false
  private var repeat=false
  private var lock=false
+ private var mixerJob:Thread?=null
+ @Volatile private var mixerCancelled=false
+ private var mixerResult=""
+ private var mixerEnabled=false
  override fun onBind(intent:Intent?)=null
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
   if(intent?.action=="WAKE" && prefs.getLong("active_target",0L)<=0){stopSelf();return START_NOT_STICKY}
   if(intent?.action=="WAKE" && original!=null)return START_STICKY
   if(intent?.action=="CANCEL"){cancel();return START_NOT_STICKY}
   if(intent==null && prefs.getLong("active_target",0L)<=System.currentTimeMillis()){target=0;save("TIMER INTERRUPTED");stopSelf();return START_NOT_STICKY}
+  if(mixerJob?.isAlive==true)return START_STICKY
+  mixerCancelled=false;mixerResult=""
   handler.removeCallbacksAndMessages(null)
   val request=intent?.takeUnless { it.action=="WAKE" }
   target=request?.getLongExtra("target",0) ?: prefs.getLong("active_target",0L)
   test=request?.getBooleanExtra("test",false) ?: prefs.getBoolean("active_test",false)
   repeat=request?.getBooleanExtra("repeat",false) ?: prefs.getBoolean("active_repeat",false)
   lock=request?.getBooleanExtra("lock",false) ?: prefs.getBoolean("active_lock",false)
+  mixerEnabled=if(request!=null) prefs.getBoolean("m32_shutdown",true) else prefs.getBoolean("active_m32_shutdown",false)
+  prefs.edit().putBoolean("active_m32_shutdown",mixerEnabled).apply()
   if(intent==null && prefs.getString("active_status","")=="FADING"){target=0;save("FADE INTERRUPTED");stopSelf();return START_NOT_STICKY}
   wake?.let { if(it.isHeld) it.release() }
   prefs.edit().putBoolean("active_test",test).putBoolean("active_repeat",repeat).putBoolean("active_lock",lock).apply()
@@ -57,12 +65,56 @@ class FadeService : Service() {
    if(p<1){handler.postDelayed(this,50);return}
    runCatching { audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)); audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)) }
    original=null
-   handler.postDelayed({ finishFade() },1000)
+   handler.postDelayed({ startMixerSequence() },1000)
   }
+ }
+ private fun startMixerSequence(){
+  if(target<=0)return
+  if(test || !mixerEnabled){finishFade();return}
+  if(audio.isMusicActive || audio.getStreamVolume(AudioManager.STREAM_MUSIC)!=0){mixerResult="M32 skipped: audio not stopped";finishFade();return}
+  val jobTarget=target
+  mixerJob=Thread {
+   val result=try {
+    java.net.DatagramSocket().use { socket ->
+     socket.connect(java.net.InetAddress.getByName("192.168.0.100"),10023);socket.soTimeout=700
+     fun str(v:String):ByteArray {val b=(v+"\u0000").toByteArray();return b+ByteArray((4-b.size%4)%4)}
+     fun send(path:String,tag:String="",value:ByteArray=ByteArray(0)){
+      check(!mixerCancelled && !Thread.currentThread().isInterrupted)
+      val bytes=str(path)+(if(tag.isEmpty()) ByteArray(0) else str(tag)+value)
+      socket.send(java.net.DatagramPacket(bytes,bytes.size))
+     }
+     fun read(path:String,tag:String):java.nio.ByteBuffer{
+      send(path)
+      val p=java.net.DatagramPacket(ByteArray(1024),1024);socket.receive(p)
+      val b=java.nio.ByteBuffer.wrap(p.data,0,p.length)
+      fun field():String{val start=b.position();while(b.hasRemaining()&&b.get()!=0.toByte()){};val end=b.position()-1;b.position((b.position()+3) and -4);return String(p.data,start,end-start)}
+      require(field()==path && field()==tag);return b
+     }
+     val path="/dca/5/fader"
+     require(read("/-stat/lock",",i").int==0)
+     val start=read(path,",f").float;require(start in 0f..1f)
+     val t=SystemClock.elapsedRealtime()
+     while(true){
+      val p=((SystemClock.elapsedRealtime()-t)/5000f).coerceIn(0f,1f)
+      send(path,",f",java.nio.ByteBuffer.allocate(4).putFloat(start*(1-p)).array())
+      if(p>=1f)break
+      Thread.sleep(50)
+     }
+     require(read(path,",f").float<=0.001f)
+     Thread.sleep(5000)
+     require(read(path,",f").float<=0.001f)
+     require(read("/-stat/lock",",i").int==0)
+     // Documented shutdown state, but physical firmware validation required before enabling write.
+     "DCA5 faded / shutdown pending hardware validation"
+    }
+   } catch(e:Exception){"M32 aborted: "+(e.message?:"connection or verification failed")}
+   handler.post { if(!mixerCancelled && target==jobTarget){mixerResult=result;finishFade()} }
+  }.apply{start()}
  }
  private fun finishFade(){
    if(target<=0)return
    var result=if(audio.isMusicActive) "AUDIO ACTIVE / PAUSE UNCONFIRMED" else "NO ACTIVE AUDIO / PAUSE UNCONFIRMED"
+   if(mixerResult.isNotEmpty())result+=" / "+mixerResult
    if(lock&&!test) { val admin=getSystemService(DevicePolicyManager::class.java); result=if(admin.isAdminActive(ComponentName(this@FadeService,FadeAdmin::class.java)) && runCatching { admin.lockNow() }.isSuccess) result+" / LOCK REQUESTED" else result+" / LOCK FAILED" }
    prefs.edit().putString("last_result",result).putLong("last_run",System.currentTimeMillis()).apply()
    if(repeat&&!test){
@@ -71,6 +123,6 @@ class FadeService : Service() {
     save("ARMED");waitForTarget()
    }else{target=0;save(result);stopSelf()}
  }
- private fun cancel(){TimerAlarm.cancel(this);handler.removeCallbacksAndMessages(null);original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };original=null;target=0;save("CANCELLED");stopSelf()}
- override fun onDestroy(){handler.removeCallbacksAndMessages(null); original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };wake?.let{if(it.isHeld)it.release()};super.onDestroy()}
+ private fun cancel(){mixerCancelled=true;mixerJob?.interrupt();TimerAlarm.cancel(this);handler.removeCallbacksAndMessages(null);original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };original=null;target=0;save("CANCELLED");stopSelf()}
+ override fun onDestroy(){mixerCancelled=true;mixerJob?.interrupt();handler.removeCallbacksAndMessages(null); original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };wake?.let{if(it.isHeld)it.release()};super.onDestroy()}
 }
