@@ -81,8 +81,11 @@ class MainActivity : ComponentActivity() {
    val scope=rememberCoroutineScope()
    var clock by remember { mutableStateOf("00:00:00") }
    var thaiDate by remember { mutableStateOf("") }
+   var resetConfirm by remember { mutableStateOf(false) }
+   var playingFlash by remember { mutableStateOf(prefs.getBoolean("playing_flash",true)) }
    var options by remember { mutableStateOf(false) }
-   var rtaPage by remember { mutableStateOf(false) }
+   var rtaPage by remember { mutableStateOf(prefs.getBoolean("rta_page",false)) }
+   LaunchedEffect(rtaPage,playingFlash){prefs.edit().putBoolean("rta_page",rtaPage).putBoolean("playing_flash",playingFlash).apply()}
    var standby by remember { mutableStateOf(false) }
    var setup by remember { mutableStateOf(!prefs.getBoolean("setup_done",false)) }
    var exact by remember { mutableStateOf(false) }
@@ -173,9 +176,12 @@ class MainActivity : ComponentActivity() {
       Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=m32Shutdown,enabled=m32Fade,onCheckedChange={m32Shutdown=it;prefs.edit().putBoolean("m32_shutdown",it).apply()});Text("ขอ Shutdown M32")}
       Text("Shutdown ยังไม่ยืนยันจากเครื่องจริง",fontSize=12.sp)
     }},confirmButton={TextButton(onClick={timerSettings=false}){Text("เสร็จสิ้น")}})
+    if(resetConfirm) AlertDialog(onDismissRequest={resetConfirm=false},title={Text("คืนค่าเริ่มต้น")},text={Text("ล้างการตั้งค่าแอปเท่านั้น ไม่เปลี่ยนค่า EQ บน M32")},confirmButton={TextButton(onClick={if(armedAt==0L&&!shortcutActive){prefs.edit().clear().putBoolean("setup_done",true).commit();getSharedPreferences("rta_settings",MODE_PRIVATE).edit().clear().commit();recreate()};resetConfirm=false}){Text("รีเซ็ต")}},dismissButton={TextButton(onClick={resetConfirm=false}){Text("ยกเลิก")}})
     if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fbFlash,onCheckedChange={fbFlash=it;prefs.edit().putBoolean("fb_flash",it).apply()});Text("FB Flash")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fadeFlash,onCheckedChange={fadeFlash=it;prefs.edit().putBoolean("fade_flash",it).apply()});Text("Fade Flash")}
+        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=playingFlash,onCheckedChange={playingFlash=it});Text("Playing Flash")}
+        TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={resetConfirm=true}){Text("คืนค่าเริ่มต้นของแอป",color=Color(0xFFFFBB64))}
         Text("รูปแบบนาฬิกา")
         listOf("Modern Bold","Digital LED","Minimal","Flip style").forEachIndexed { i,name ->
          Row(verticalAlignment=Alignment.CenterVertically) {
@@ -320,7 +326,7 @@ class MainActivity : ComponentActivity() {
       }
      }
     }
-    val alertColor=when{fadeFlash&&fadeStatus=="M32_SEQUENCE"->Color(0xFFFF9800);fadeFlash&&fadeStatus=="FADING"->Color.Red;fadeFlash&&shortcutActive->if(fadeUp)Color(0xFF36D6BC) else Color.Red;fbFlash&&fbAlert&&rtaPage&&!standby->Color.Yellow;else->null}
+    val alertColor=when{fadeFlash&&fadeStatus=="M32_SEQUENCE"->Color(0xFFFF9800);fadeFlash&&fadeStatus=="FADING"->Color.Red;fadeFlash&&shortcutActive->if(fadeUp)Color(0xFF36D6BC) else Color.Red;fbFlash&&fbAlert&&rtaPage&&!standby->Color.Yellow;playingFlash&&playing->Color(0xFF36D65A);else->null}
     alertColor?.let{ScreenPulse(it)}
     }
 
@@ -583,40 +589,44 @@ private fun heat(db:Float, floor:Float):Color {
 private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,630,800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000)
 @Composable private fun RtaMonitor(modifier:Modifier,fbFlash:Boolean,onFbFlash:(Boolean)->Unit,onFbAlert:(Boolean)->Unit) {
  val context=LocalContext.current
+ val rp=remember{context.getSharedPreferences("rta_settings",0)}
  var micGranted by remember { mutableStateOf(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED) }
  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){micGranted=it}
- var mixer by remember { mutableStateOf(true) }
- var ip by remember { mutableStateOf("192.168.0.100") }
+ var mixer by remember { mutableStateOf(rp.getBoolean("mixer",true)) }
+ var ip by remember { mutableStateOf(rp.getString("ip","192.168.0.100") ?: "192.168.0.100") }
  var activeIp by remember { mutableStateOf(ip) }
- var mode by remember { mutableStateOf(RtaMode.AREA) }
- var geq by remember { mutableStateOf(true) }
+ var mode by remember { mutableStateOf(runCatching{RtaMode.valueOf(rp.getString("mode","AREA") ?: "AREA")}.getOrDefault(RtaMode.AREA)) }
+ var geq by remember { mutableStateOf(rp.getBoolean("geq",true)) }
  var settingsOpen by remember { mutableStateOf(false) }
- var averaging by remember { mutableIntStateOf(0) }
- var peakHold by remember { mutableIntStateOf(3000) }
+ var averaging by remember { mutableIntStateOf(rp.getInt("averaging",0)) }
+ var peakHold by remember { mutableIntStateOf(rp.getInt("peakHold",3000)) }
  var peakMenu by remember { mutableStateOf(false) }
  var peakReset by remember { mutableIntStateOf(0) }
  val peakLabels=listOf("Off","Inf.","4 sec","3 sec","2 sec","1 sec","0.5 sec")
  val peakTimes=listOf(0,-1,4000,3000,2000,1000,500)
  val averagingNow by rememberUpdatedState(averaging)
- var offset by remember { mutableFloatStateOf(20f) }
- var rack by remember { mutableIntStateOf(7) }
- var bank by remember { mutableIntStateOf(0) }
+ var offset by remember { mutableFloatStateOf(rp.getFloat("offset",20f)) }
+ var rack by remember { mutableIntStateOf(rp.getInt("rack",7)) }
+ var bank by remember { mutableIntStateOf(rp.getInt("bank",0)) }
  var gains by remember(rack,bank,activeIp) { mutableStateOf<List<Float>?>(null) }
  var online by remember(rack,bank,activeIp) { mutableStateOf(false) }
- var fbEnabled by remember { mutableStateOf(false) }
- var fbSensitivity by remember { mutableFloatStateOf(7f) }
+ var fbEnabled by remember { mutableStateOf(rp.getBoolean("fbEnabled",false)) }
+ var fbSensitivity by remember { mutableFloatStateOf(rp.getFloat("fbSensitivity",7f)) }
  val fbSensitivityNow by rememberUpdatedState(fbSensitivity)
- var peq by remember { mutableStateOf(false) }
+ var peq by remember { mutableStateOf(rp.getBoolean("peq",false)) }
  var peqLive by remember { mutableStateOf(false) }
- var mixBus by remember { mutableIntStateOf(1) }
- var fbGain by remember { mutableFloatStateOf(0f) }
+ var mixBus by remember { mutableIntStateOf(rp.getInt("mixBus",1)) }
+ var fbGain by remember { mutableFloatStateOf(rp.getFloat("fbGain",0f)) }
  val fbGainNow by rememberUpdatedState(fbGain)
  var fbBands by remember { mutableStateOf(emptyList<Int>()) }
  LaunchedEffect(fbEnabled,fbBands){onFbAlert(fbEnabled&&fbBands.isNotEmpty())}
  DisposableEffect(Unit){onDispose{onFbAlert(false)}}
  var eqStatus by remember { mutableStateOf("GEQ: Sync required") }
  var pending by remember { mutableStateOf<Pair<Int,Float>?>(null) }
+ var writeWanted by remember { mutableStateOf(rp.getBoolean("write_wanted",false)) }
  var confirmed by remember { mutableStateOf(false) }
+ LaunchedEffect(writeWanted){rp.edit().putBoolean("write_wanted",writeWanted).apply()}
+ LaunchedEffect(writeWanted,online,peqLive,peq,mixer){confirmed=writeWanted&&mixer&&(if(peq)peqLive else online)}
  val eqScope=rememberCoroutineScope()
  var syncRequest by remember { mutableIntStateOf(0) }
  var dragActive by remember { mutableStateOf(false) }
@@ -640,8 +650,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    delay(if(failures>0)500 else 350)
   }
  }
- LaunchedEffect(edits,confirmed,peq){
-  if(!confirmed || !mixer || peq)return@LaunchedEffect
+ LaunchedEffect(edits,confirmed,peq,online){
+  if(!confirmed || !mixer || peq || !online)return@LaunchedEffect
   val r=rack;val b=bank;val host=activeIp
   try {
    withContext(Dispatchers.IO){
@@ -658,10 +668,10 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  val modeNow by rememberUpdatedState(mode)
  val geqNow by rememberUpdatedState(geq)
  val historyBuffer=remember { ArrayDeque<List<Float>>() }
- var style by remember { mutableStateOf(RtaStyle.SMOOTH) }
- var floor by remember { mutableFloatStateOf(-80f) }
+ var style by remember { mutableStateOf(runCatching{RtaStyle.valueOf(rp.getString("style","SMOOTH") ?: "SMOOTH")}.getOrDefault(RtaStyle.SMOOTH)) }
+ var floor by remember { mutableFloatStateOf(rp.getFloat("floor",-80f)) }
  var frozen by remember { mutableStateOf(false) }
- var seconds by remember { mutableIntStateOf(30) }
+ var seconds by remember { mutableIntStateOf(rp.getInt("seconds",30)) }
  var levels by remember { mutableStateOf(List(31){-120f}) }
  var history by remember { mutableStateOf(emptyList<List<Float>>()) }
  var status by remember { mutableStateOf("Connecting") }
@@ -732,11 +742,13 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    }
   } catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){status="RTA unavailable: "+(e.message?:"error")}
  }
+
+ LaunchedEffect(mixer,ip,geq,averaging,peakHold,offset,rack,bank,fbEnabled,fbSensitivity,peq,mixBus,fbGain,floor,seconds,activeIp,mode,style){rp.edit().putBoolean("mixer",mixer).putString("ip",activeIp).putBoolean("geq",geq).putInt("averaging",averaging).putInt("peakHold",peakHold).putFloat("offset",offset).putInt("rack",rack).putInt("bank",bank).putBoolean("fbEnabled",fbEnabled).putFloat("fbSensitivity",fbSensitivity).putBoolean("peq",peq).putInt("mixBus",mixBus).putFloat("fbGain",fbGain).putFloat("floor",floor).putInt("seconds",seconds).putString("mode",mode.name).putString("style",style.name).apply()}
  Column(modifier.background(Color(0xFF101923),RoundedCornerShape(12.dp)).padding(6.dp)) {
   Row(verticalAlignment=Alignment.CenterVertically) {
    TextButton(onClick={settingsOpen=true}){Text("⚙ Settings")}
-   TextButton(onClick={peq=!peq;confirmed=false}){Text(if(peq)"PEQ" else "GEQ")}
-   if(peq){var menu by remember{mutableStateOf(false)};Box{TextButton(onClick={menu=true}){Text("Mix $mixBus")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){(1..16).forEach{n->DropdownMenuItem(text={Text("Mix $n")},onClick={mixBus=n;confirmed=false;peqLive=false;menu=false})}}}}
+   TextButton(onClick={peq=!peq;confirmed=false;writeWanted=false}){Text(if(peq)"PEQ" else "GEQ")}
+   if(peq){var menu by remember{mutableStateOf(false)};Box{TextButton(onClick={menu=true}){Text("Mix $mixBus")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){(1..16).forEach{n->DropdownMenuItem(text={Text("Mix $n")},onClick={mixBus=n;confirmed=false;writeWanted=false;peqLive=false;menu=false})}}}}
    Text(if(geq)"Rack "+rack+" "+if(bank==0)"A" else "B" else mode.name,fontSize=12.sp)
    Spacer(Modifier.width(8.dp))
    OffsetKnob(offset){offset=it}
@@ -745,7 +757,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    TextButton(onClick={fbEnabled=!fbEnabled}){Text(if(fbEnabled)"FB "+fbBands.size else "FB OFF",color=if(fbEnabled)Color.Yellow else Color.Gray,fontSize=11.sp)}
    TextButton(onClick={onFbFlash(!fbFlash)}){Text(if(fbFlash)"FLASH ON" else "FLASH OFF",fontSize=10.sp)}
    OffsetKnob(fbGain,label="FB",minimum=-20f,maximum=60f,tint=Color(0xFFFFD54F)){fbGain=it}
-   TextButton(enabled=mixer&&(if(peq)peqLive else online&&gains!=null),onClick={confirmed=!confirmed}){Text(if(confirmed)"WRITE ON" else "LOCK",color=if(confirmed)Color(0xFF36D6BC) else Color(0xFFFFBB64),fontSize=11.sp)}
+   TextButton(enabled=mixer&&(if(peq)peqLive else online&&gains!=null),onClick={writeWanted=!writeWanted;confirmed=writeWanted}){Text(if(confirmed)"WRITE ON" else "LOCK",color=if(confirmed)Color(0xFF36D6BC) else Color(0xFFFFBB64),fontSize=11.sp)}
    Text(eqStatus,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
    Text(status,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
    TextButton(onClick={frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze")}
