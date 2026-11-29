@@ -58,13 +58,15 @@ class FadeService : Service() {
   wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"KaiAutoFade:timer").apply { acquire(if(target-System.currentTimeMillis()>7000)26*60*60*1000L else 30000L) }
   handler.post(tick)
  }
+ private fun progress(stage:String,p:Float){prefs.edit().putString("fade_stage",stage).putInt("fade_progress",(p.coerceIn(0f,1f)*100).toInt()).apply()}
  private fun save(status:String){prefs.edit().putLong("active_target",target).putString("active_status",status).apply()}
  private val tick=object:Runnable{
   override fun run(){
    if(target<=0){cancel();return}
    if(target-System.currentTimeMillis()>6000){handler.postDelayed(this,500);return}
-   if(original==null){original=audio.getStreamVolume(AudioManager.STREAM_MUSIC);begin=SystemClock.elapsedRealtime();save("FADING")}
+   if(original==null){original=audio.getStreamVolume(AudioManager.STREAM_MUSIC);begin=SystemClock.elapsedRealtime();progress("MUSIC",0f);save("FADING")}
    val p=((SystemClock.elapsedRealtime()-begin)/6000.0).coerceIn(0.0,1.0)
+   progress("MUSIC",p.toFloat())
    runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,(original!!*(1-p*p*(3-2*p))).toInt(),0) }
    if(p<1){handler.postDelayed(this,50);return}
    runCatching { audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)); audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)) }
@@ -76,6 +78,7 @@ class FadeService : Service() {
   if(target<=0)return
   if(test || !mixerEnabled){finishFade();return}
   if(audio.getStreamVolume(AudioManager.STREAM_MUSIC)!=0){mixerResult="M32 skipped: audio not stopped";finishFade();return}
+  progress("FADER",0f)
   save("M32_SEQUENCE")
   val jobTarget=target
   mixerJob=Thread {
@@ -100,14 +103,17 @@ class FadeService : Service() {
      val t=SystemClock.elapsedRealtime()
      while(true){
       val p=((SystemClock.elapsedRealtime()-t)/5000f).coerceIn(0f,1f)
+      progress("FADER",p)
       send(path,",f",java.nio.ByteBuffer.allocate(4).putFloat(start*(1-p)).array())
       if(p>=1f)break
       Thread.sleep(50)
      }
      require(read(path,",f").float<=0.001f)
+     progress("VERIFY",1f)
      Thread.sleep(5000)
      require(read(path,",f").float<=0.001f)
      if(mixerShutdown){
+      progress("SHUTDOWN",1f)
       val before=read("/-stat/lock",",i").int
       require(before==0){"M32 lock state $before"}
       send("/-stat/lock",",i",java.nio.ByteBuffer.allocate(4).putInt(2).array())
