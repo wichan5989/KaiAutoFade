@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
    LaunchedEffect(alertEnabled,alertWidth,alertSpeed,alertBrightness,alertStyle,alertPosition){prefs.edit().putBoolean("alert_enabled",alertEnabled).putFloat("alert_width",alertWidth).putFloat("alert_speed",alertSpeed).putFloat("alert_brightness",alertBrightness).putInt("alert_style",alertStyle).putInt("alert_position",alertPosition).apply()}
    var playingFlash by remember { mutableStateOf(prefs.getBoolean("playing_flash",true)) }
    var options by remember { mutableStateOf(false) }
+   var autoMusicOpen by remember { mutableStateOf(false) }
    var reportOpen by remember { mutableStateOf(false) }
    var rtaPage by remember { mutableStateOf(prefs.getBoolean("rta_page",false)) }
    LaunchedEffect(rtaPage,playingFlash){prefs.edit().putBoolean("rta_page",rtaPage).putBoolean("playing_flash",playingFlash).apply()}
@@ -261,6 +262,7 @@ class MainActivity : ComponentActivity() {
     }){Text("Restore")}},dismissButton={TextButton(onClick={restoreData=null}){Text("Cancel")}})}
     if(diagnosticsOpen)AlertDialog(onDismissRequest={diagnosticsOpen=false},title={Text("Diagnostics")},text={Column(Modifier.heightIn(max=260.dp).verticalScroll(rememberScrollState())){Text(diagnosticsText,fontSize=11.sp)}},confirmButton={TextButton(onClick={val clipboard=getSystemService(android.content.ClipboardManager::class.java);clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kai diagnostics",diagnosticsText))}){Text("Copy")}},dismissButton={Row{TextButton(onClick={KaiDiagnostics.clear(this@MainActivity);diagnosticsText="No crash log"}){Text("Clear")};TextButton(onClick={diagnosticsOpen=false}){Text("Done")}}})
     if(resetConfirm) AlertDialog(onDismissRequest={resetConfirm=false},title={Text("คืนค่าเริ่มต้น")},text={Text("ล้างการตั้งค่าแอปเท่านั้น ไม่เปลี่ยนค่า EQ บน M32")},confirmButton={TextButton(onClick={if(armedAt==0L&&!shortcutActive){prefs.edit().clear().putBoolean("setup_done",true).commit();getSharedPreferences("rta_settings",MODE_PRIVATE).edit().clear().commit();recreate()};resetConfirm=false}){Text("รีเซ็ต")}},dismissButton={TextButton(onClick={resetConfirm=false}){Text("ยกเลิก")}})
+    if(autoMusicOpen) AutoMusicDialog(this@MainActivity){autoMusicOpen=false}
     if(reportOpen) DailyReportDialog(this@MainActivity){reportOpen=false}
     if(overrideEditor) AlertDialog(onDismissRequest={overrideEditor=false},title={Text("Schedule Override · "+nightKey)},text={Column(Modifier.verticalScroll(rememberScrollState())){
      Text("เฉพาะคืนนี้ ถึงเที่ยงวันถัดไป · ไม่เปลี่ยน Timer")
@@ -360,11 +362,12 @@ class MainActivity : ComponentActivity() {
           if(logoFile.exists() && logoRevision>=0 && android.os.Build.VERSION.SDK_INT>=28){
            key(logoRevision,animatedLogo){KaiGifLogo(logoFile,animatedLogo,Modifier.height(if(compact||rtaPage)54.dp else 76.dp).width(150.dp))}
           }else{
-          Text("KAI SOUNDGOOD",style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFF829DBB),Color.White)),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,letterSpacing=1.5.sp,fontSize=if(compact || rtaPage) 26.sp else 38.sp),maxLines=1)
-          Text("━━  A U T O  F A D E  ━━",color=Color(0xFF00E5FF),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,fontSize=if(compact || rtaPage) 12.sp else 18.sp)
+          Text("KAI SOUNDGOOD",style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFF829DBB),Color.White)),fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,letterSpacing=1.5.sp,fontSize=if(compact || rtaPage) 32.sp else 48.sp),maxLines=1)
+
           }
          }
          Row(Modifier.align(Alignment.CenterEnd),verticalAlignment=Alignment.CenterVertically) {
+          if(!rtaPage)TextButton(onClick={autoMusicOpen=true}){Text("MUSIC")}
           TextButton(onClick={rtaPage=!rtaPage;standby=false}) { Text(if(rtaPage) "HOME" else "+ RTA") }
           TextButton(onClick={standby=!standby}) { Text(if(standby) "หน้าหลัก" else "StandBy") }
           TextButton(onClick={options=true}) { Text("ตั้งค่า") }
@@ -1053,7 +1056,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    TextButton(onClick={onFbFlash(!fbFlash)}){Text(if(fbFlash)"FLASH ON" else "FLASH OFF",fontSize=10.sp)}
    TextButton(enabled=mixer&&(if(peq)peqLive else online&&gains!=null),onClick={writeWanted=!writeWanted;confirmed=writeWanted}){Text(if(confirmed)"WRITE ON" else "LOCK",color=if(confirmed)Color(0xFF36D6BC) else Color(0xFFFFBB64),fontSize=11.sp)}
    Text(eqStatus,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
-   Text(status,modifier=Modifier.weight(.65f),fontSize=10.sp,maxLines=1)
+   val connected=mixer&&status.startsWith("M32 ")&&status.contains("approximate bands")
+   Text(if(!mixer)"● MIC" else if(connected)"● M32 ONLINE" else "● M32 OFFLINE",modifier=Modifier.weight(.85f),color=if(connected)Color(0xFF36D6BC) else if(mixer)Color(0xFFFF6666) else Color.LightGray,fontWeight=FontWeight.Bold,fontSize=11.sp,maxLines=1)
    TextButton(onClick={frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze")}
   }
   if(settingsOpen) AlertDialog(onDismissRequest={settingsOpen=false},title={Text("RTA Settings")},text={
