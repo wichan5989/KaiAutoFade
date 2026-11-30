@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
    val night=Calendar.getInstance().apply{if(get(Calendar.HOUR_OF_DAY)<12)add(Calendar.DAY_OF_YEAR,-1)}
    val nightKey=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(night.time)
    val nightDay=listOf("อา","จ","อ","พ","พฤ","ศ","ส")[night.get(Calendar.DAY_OF_WEEK)-1]
+   val manualShowStarts=remember { mutableStateMapOf<String,Int>() }
    val effectiveSchedule=if(overrideDate==nightKey)nightDay+"\n"+overrideText else bandSchedule
    LaunchedEffect(nightKey){if(overrideDate.isNotEmpty()&&overrideDate!=nightKey){overrideDate="";overrideText="";prefs.edit().remove("override_date").remove("override_text").apply()}}
 
@@ -377,7 +378,7 @@ class MainActivity : ComponentActivity() {
          val tint=when(clockStyle){0->Color(0xFF70E8FF);1->Color(0xFF36D6BC);2->Color.White;else->Color(0xFFE4F5FF)}
          Box(Modifier.fillMaxWidth().then(if(clockStyle==0) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF0D1522),Color.Black)),RoundedCornerShape(24.dp)).border(1.dp,Color(0xFF26384B),RoundedCornerShape(24.dp)) else Modifier).padding(4.dp),contentAlignment=Alignment.Center) {
           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-          BandSchedulePanel(effectiveSchedule,clock,false,Modifier.weight(1f))
+          BandSchedulePanel(effectiveSchedule,clock,false,Modifier.weight(1f),manualShowStarts)
           Box(Modifier.weight(1.4f),contentAlignment=Alignment.Center){
           if(clockStyle==0) BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
            val density=androidx.compose.ui.platform.LocalDensity.current
@@ -391,7 +392,7 @@ class MainActivity : ComponentActivity() {
            }
           } else Text(clock,fontSize=(clockSize*.82f).sp,fontWeight=if(clockStyle==2) FontWeight.Light else FontWeight.Black,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,color=tint,maxLines=1,softWrap=false)
           }
-          BandSchedulePanel(effectiveSchedule,clock,true,Modifier.weight(1f))
+          BandSchedulePanel(effectiveSchedule,clock,true,Modifier.weight(1f),manualShowStarts)
           }
          }
 
@@ -1573,33 +1574,42 @@ internal fun bandSlots(raw:String,day:String):List<BandSlot>{
  }
  return result.sortedBy{it.start}
 }
-@Composable private fun BandSchedulePanel(raw:String,clock:String,current:Boolean,modifier:Modifier){
+@Composable private fun BandSchedulePanel(raw:String,clock:String,current:Boolean,modifier:Modifier,manualStarts:MutableMap<String,Int>){
  val cal=Calendar.getInstance()
  val minute=cal.get(Calendar.HOUR_OF_DAY)*60+cal.get(Calendar.MINUTE)
  if(minute<720)cal.add(Calendar.DAY_OF_YEAR,-1)
  val day=listOf("อา","จ","อ","พ","พฤ","ศ","ส")[cal.get(Calendar.DAY_OF_WEEK)-1]
  val slots=remember(raw,day){bandSlots(raw,day)}
  val now=if(minute<720)minute+1440 else minute
- val active=slots.firstOrNull{now>=it.start&&now<it.end}
- val next=slots.firstOrNull{it.start>now}
+ val nowSec=now*60+Calendar.getInstance().get(Calendar.SECOND)
+ val dateKey=java.text.SimpleDateFormat("yyyyMMdd",Locale.US).format(cal.time)
+ fun key(slot:BandSlot)=dateKey+"|"+slot.start+"|"+slot.name
+ fun start(slot:BandSlot)=manualStarts[key(slot)]?:slot.start*60
+ fun end(slot:BandSlot)=start(slot)+(slot.end-slot.start)*60
+ val active=slots.lastOrNull{nowSec>=start(it)&&nowSec<end(it)}
+ val next=slots.firstOrNull{start(it)>nowSec}
  val shown=active?:next
+ fun fmt(seconds:Int):String{val v=seconds.coerceAtLeast(0);return String.format(Locale.US,"%02d:%02d",v/60,v%60)}
  val green=Color(0xFF36D6BC)
  val yellow=Color(0xFFFFD54F)
  Column(modifier.padding(horizontal=6.dp),horizontalAlignment=if(current)Alignment.CenterHorizontally else Alignment.Start){
  if(current){
  val status=if(active!=null)"SHOW" else if(next!=null)"STANDBY" else "END"
  val tint=if(active!=null)green else if(next!=null)yellow else Color.Gray
- Text(status,fontSize=11.sp,color=tint,fontWeight=FontWeight.Bold)
+ Text(status,fontSize=10.sp,color=tint,fontWeight=FontWeight.Bold)
  val pulse=clock.takeLast(2).toIntOrNull()?.rem(2)==0
- Text(shown?.name?:"จบการแสดง",color=tint.copy(alpha=if(active!=null&&!pulse).78f else 1f),fontSize=if(active!=null)28.sp else 18.sp,lineHeight=if(active!=null)30.sp else 20.sp,fontWeight=FontWeight.ExtraBold,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
- shown?.let{val remaining=(it.start-now).coerceAtLeast(0);Text(if(active==null&&next!=null)String.format(Locale.US,"ขึ้นใน %02d:%02d",remaining/60,remaining%60) else it.time,fontSize=10.sp,color=Color.LightGray)}
+ Text(shown?.name?:"จบการแสดง",color=tint.copy(alpha=if(active!=null&&!pulse).78f else 1f),fontSize=20.sp,lineHeight=22.sp,fontWeight=FontWeight.ExtraBold,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+ if(shown!=null){
+ Text(if(active!=null)"เล่น "+fmt(nowSec-start(shown))+"  •  เหลือ "+fmt(end(shown)-nowSec) else "สแตนบาย "+fmt(start(shown)-nowSec),fontSize=10.sp,lineHeight=12.sp,color=Color.LightGray,maxLines=1)
+ Text("เริ่มโชว์",modifier=Modifier.clickable{manualStarts[key(shown)]=nowSec}.padding(horizontal=10.dp,vertical=3.dp),fontSize=10.sp,lineHeight=12.sp,color=green,fontWeight=FontWeight.Bold)
+ }
  }else{
  Text("LINE UP · $day",fontSize=10.sp,color=Color.Gray)
  slots.forEach{slot->
- val ended=now>=slot.end
- val showing=now>=slot.start&&now<slot.end
- val status=if(ended)"END" else if(showing)"SHOW" else "STANDBY"
- val tint=if(ended)Color.Gray else if(showing)green else yellow
+ val ended=nowSec>=end(slot)|| (active!=null&&slot.start<active.start)
+ val showing=slot==active
+ val status=if(showing)"SHOW" else if(ended)"END" else "STANDBY"
+ val tint=if(showing)green else if(ended)Color.Gray else yellow
  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
  Text(slot.time+"  "+slot.name,modifier=Modifier.weight(1f),fontSize=10.sp,color=tint,maxLines=1)
  Text(status,fontSize=9.sp,color=tint,fontWeight=FontWeight.Bold,maxLines=1)
