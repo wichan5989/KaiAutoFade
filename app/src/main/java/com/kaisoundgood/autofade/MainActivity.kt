@@ -224,6 +224,11 @@ class MainActivity : ComponentActivity() {
    }
    MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFF36D6BC), background=Color.Black, surface=Color(0xFF121C29))) {
     if(timerSettings) AlertDialog(onDismissRequest={timerSettings=false},title={Text("ตั้งเวลาปิดเพลง / M32")},text={Column(Modifier.verticalScroll(rememberScrollState())){
+      if(armedAt>0L){
+       Text("Band Overtime · "+SimpleDateFormat("HH:mm",Locale.US).format(Date(armedAt)))
+       Row { listOf(5,10,15,30).forEach{minutes->TextButton(enabled=fadeStatus=="ARMED"&&armedAt-System.currentTimeMillis()>15000L,onClick={startForegroundService(Intent(this@MainActivity,FadeService::class.java).setAction("OVERTIME").putExtra("minutes",minutes));timerSettings=false}){Text("+$minutes")}} }
+       Text("เลื่อนเฉพาะรอบนี้ · นาที",fontSize=11.sp)
+      }else{
       TextButton(onClick={TimePickerDialog(this@MainActivity,{_,h,m->hour=h;minute=m},hour,minute,true).show()}){Text(String.format(Locale.US,"%02d:%02d",hour,minute))}
       Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=m32Fade,onCheckedChange={m32Fade=it;prefs.edit().putBoolean("m32_fade",it).apply()});Text("Fade M32 หลังหยุดเพลง")}
       val choices=(1..8).map{"DCA "+it to "/dca/$it/fader"}+(1..32).map{"CH "+it to "/ch/"+it.toString().padStart(2,'0')+"/mix/fader"}+(1..16).map{"BUS "+it to "/bus/"+it.toString().padStart(2,'0')+"/mix/fader"}+listOf("Main LR" to "/main/st/mix/fader")
@@ -235,6 +240,7 @@ class MainActivity : ComponentActivity() {
       Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=m32Shutdown,enabled=m32Fade,onCheckedChange={m32Shutdown=it;prefs.edit().putBoolean("m32_shutdown",it).apply()});Text("ขอ Shutdown M32")}
       Text("Shutdown ยังไม่ยืนยันจากเครื่องจริง",fontSize=12.sp)
       TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={dailyConfirm=true;timerSettings=false}){Text("Daily Auto Arm · ตั้งซ้ำทุกวัน")}
+      }
     }},confirmButton={TextButton(onClick={timerSettings=false}){Text("เสร็จสิ้น")}})
     if(backupMessage.isNotEmpty())AlertDialog(onDismissRequest={backupMessage=""},title={Text("Backup / Restore")},text={Text(backupMessage)},confirmButton={TextButton(onClick={backupMessage=""}){Text("OK")}})
     restoreData?.let{raw->AlertDialog(onDismissRequest={restoreData=null},title={Text("Restore Settings")},text={Text("แทนที่การตั้งค่าแอปจากไฟล์ ไม่กู้คืน Timer ที่กำลังทำงาน และปิด EQ WRITE เพื่อความปลอดภัย")},confirmButton={TextButton(onClick={
@@ -380,7 +386,7 @@ class MainActivity : ComponentActivity() {
         }
         if(!standby && rtaPage) {
          Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-          TextButton(enabled=armedAt==0L,onClick={timerSettings=true}){Text(String.format(Locale.US,"%02d:%02d",hour,minute))}
+          TextButton(enabled=armedAt==0L||fadeStatus=="ARMED",onClick={timerSettings=true}){Text(String.format(Locale.US,"%02d:%02d",hour,minute))}
           TextButton(enabled=!shortcutActive,onClick={if(armedAt>0L){startService(Intent(this@MainActivity,FadeService::class.java).setAction("CANCEL"));armedAt=0L;fadeStatus="CANCELLED"}else arm(Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,hour);set(Calendar.MINUTE,minute);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);if(timeInMillis<=System.currentTimeMillis())add(Calendar.DAY_OF_YEAR,1)}.timeInMillis,false)}){Text(if(armedAt>0L)"ยกเลิก Timer" else "เริ่ม Timer")}
           Text(if(armedAt>0L)countdown else "--:--:--",color=Color(0xFFFFBB64),fontSize=14.sp)
           Spacer(Modifier.width(8.dp))
@@ -400,7 +406,7 @@ class MainActivity : ComponentActivity() {
          Column(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF19283D),Color(0xFF080C16),Color(0xFF102035))),RoundedCornerShape(20.dp)).border(1.dp,Color(0xFF356A9B),RoundedCornerShape(20.dp)).padding(12.dp),verticalArrangement=Arrangement.SpaceEvenly) {
           Text("ตั้งเวลาหยุดเพลง",color=Color.LightGray,fontSize=14.sp)
           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-           OutlinedButton(enabled=armedAt==0L,onClick={timerSettings=true}) { Text(String.format(Locale.US,"%02d:%02d",hour,minute),fontSize=20.sp) }
+           OutlinedButton(enabled=armedAt==0L||fadeStatus=="ARMED",onClick={timerSettings=true}) { Text(String.format(Locale.US,"%02d:%02d",hour,minute),fontSize=20.sp) }
            Spacer(Modifier.weight(1f))
            Text(if(armedAt>0L) countdown else "--:--:--",fontSize=22.sp,color=Color(0xFFFFBB64),fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
           }
