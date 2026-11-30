@@ -804,6 +804,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   val scores=FloatArray(31)
   val held=LongArray(31)
   val previous=FloatArray(31){-120f}
+  val peakIndex=IntArray(31){-1}
+  val stableMs=LongArray(31)
   var lastFrame=0L
   while(isActive){
    if(!fbEnabled){fbBands=emptyList();fbStrength=List(31){0f};break}
@@ -811,12 +813,13 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    val raw=fbRaw
    if(now-fbAt>500){
     if(scores.any{it!=0f}||fbBands.isNotEmpty()){scores.fill(0f);fbBands=emptyList();fbStrength=scores.toList()}
-    held.fill(0L);previous.fill(-120f);lastFrame=0L
+    held.fill(0L);previous.fill(-120f);peakIndex.fill(-1);stableMs.fill(0L);lastFrame=0L
    }else if(fbAt!=lastFrame&&raw.size>=31){
     val dt=if(lastFrame==0L)50L else (fbAt-lastFrame).coerceIn(1L,150L)
     lastFrame=fbAt
     val target=FloatArray(31)
     val peaks=FloatArray(31){-120f}
+    val indices=IntArray(31){-1}
     val noise=if(smartFb)raw.sorted()[raw.size/2] else -120f
     for(i in 2 until raw.size-2){
      val v=raw[i]
@@ -827,10 +830,25 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
       val adaptive=if(smartFb)((noise+65f)*.08f).coerceIn(0f,3f)else 0f
       val growth=if(smartFb&&previous[band]>-119f)((v-previous[band])*.025f).coerceIn(0f,.12f)else 0f
       val strength=(((prominence-fbSensitivityNow*.35f-adaptive)/12f)+growth).coerceIn(0f,1f)
-      target[band]=max(target[band],strength);peaks[band]=max(peaks[band],v)
+      if(strength>target[band]){target[band]=strength;peaks[band]=v;indices[band]=i}
      }
     }
     for(i in 0..30){
+     val idx=indices[i]
+     val stationary=idx>=0&&peakIndex[i]>=0&&kotlin.math.abs(idx-peakIndex[i])<=1
+     stableMs[i]=if(stationary)(stableMs[i]+dt).coerceAtMost(2000L)else 0L
+     if(smartFb&&idx>=0){
+      // Spectrum indices represent logarithmic frequency from 20 Hz to 20 kHz.
+      val octave=((raw.size-1)*kotlin.math.log10(2.0)/3.0).roundToInt()
+      val lower=idx-octave
+      if(lower>=2&&lower<raw.size-2&&stableMs[i]<700L){
+       val fundamental=raw[lower]
+       val local=(raw[lower-2]+raw[lower+2])/2f
+       if(fundamental-local>5f&&fundamental>=peaks[i]-6f)target[i]*=.82f
+      }
+      if(!stationary&&peakIndex[i]>=0)target[i]*=.85f
+     }
+     peakIndex[i]=idx
      val tau=if(target[i]>scores[i])85.0 else 250.0
      val alpha=(1.0-kotlin.math.exp(-dt/tau)).toFloat()
      scores[i]+=(target[i]-scores[i])*alpha
@@ -838,7 +856,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
      previous[i]=peaks[i]
     }
     val threshold=if(smartFb)350L else 250L
-    fbBands=(0..30).filter{held[it]>=threshold}.sortedByDescending{scores[it]}.take(5)
+    fbBands=(0..30).filter{held[it]>=threshold&&(!smartFb||stableMs[it]>=200L)}.sortedByDescending{scores[it]}.take(5)
     fbStrength=scores.mapIndexed{i,v->if(i in fbBands)max(.85f,v) else min(.79f,v)}
    }
    delay(50)
