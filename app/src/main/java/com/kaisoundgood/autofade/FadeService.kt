@@ -97,9 +97,21 @@ class FadeService : Service() {
    handler.postDelayed({ startMixerSequence() },1000)
   }
  }
+ private fun scheduledBandNow():String?{
+  val cal=Calendar.getInstance()
+  val minute=cal.get(Calendar.HOUR_OF_DAY)*60+cal.get(Calendar.MINUTE)
+  if(minute<720)cal.add(Calendar.DAY_OF_YEAR,-1)
+  val day=listOf("อา","จ","อ","พ","พฤ","ศ","ส")[cal.get(Calendar.DAY_OF_WEEK)-1]
+  val key=java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US).format(cal.time)
+  val weekly=(prefs.getString("band_schedule",DEFAULT_BANDS)?:DEFAULT_BANDS).let{if(it.trim()==PREVIOUS_DEFAULT_BANDS.trim())DEFAULT_BANDS else it}
+  val raw=if(prefs.getString("override_date","")==key)day+"\n"+(prefs.getString("override_text","")?:"") else weekly
+  val now=if(minute<720)minute+1440 else minute
+  return bandSlots(raw,day).firstOrNull{now>=it.start&&now<it.end}?.name
+ }
  private fun startMixerSequence(){
   if(target<=0)return
   if(test || !mixerEnabled){finishFade();return}
+  scheduledBandNow()?.let{mixerResult="M32 skipped: scheduled band active ($it)";finishFade();return}
   if(audio.getStreamVolume(AudioManager.STREAM_MUSIC)!=0){mixerResult="M32 skipped: audio not stopped";finishFade();return}
   progress("FADER",0f)
   save("M32_SEQUENCE")
@@ -122,6 +134,7 @@ class FadeService : Service() {
       require(field()==path && field()==tag);return b
      }
      val path=mixerPath
+     require(path.matches(Regex("""/(dca/[1-8]/fader|ch/(0[1-9]|[12][0-9]|3[0-2])/mix/fader|bus/(0[1-9]|1[0-6])/mix/fader|main/st/mix/fader)"""))){"Invalid fader target"}
      val start=read(path,",f").float;require(start in 0f..1f)
      val t=SystemClock.elapsedRealtime()
      while(true){
@@ -131,18 +144,20 @@ class FadeService : Service() {
       if(p>=1f)break
       Thread.sleep(50)
      }
-     require(read(path,",f").float<=0.001f)
+     require(read(path,",f").float in 0f..0.001f)
      progress("VERIFY",1f)
-     Thread.sleep(5000)
-     require(read(path,",f").float<=0.001f)
+     repeat(5){Thread.sleep(1000);require(read(path,",f").float in 0f..0.001f){"Fader moved or invalid readback"};require(scheduledBandNow()==null){"Scheduled band active"};require(audio.getStreamVolume(AudioManager.STREAM_MUSIC)==0){"Music volume restored"}}
      if(mixerShutdown){
       progress("SHUTDOWN",1f)
       val before=read("/-stat/lock",",i").int
       require(before==0){"M32 lock state $before"}
+      require(scheduledBandNow()==null){"Scheduled band active"}
+      require(read(path,",f").float in 0f..0.001f){"Fader moved"}
+      require(audio.getStreamVolume(AudioManager.STREAM_MUSIC)==0){"Music volume restored"}
       send("/-stat/lock",",i",java.nio.ByteBuffer.allocate(4).putInt(2).array())
       Thread.sleep(500)
       val after=runCatching{read("/-stat/lock",",i").int}.getOrNull()
-      "$path faded / shutdown state: "+(after?.toString() ?: "no reply")
+      if(after==2)"$path faded / shutdown state: 2" else "$path faded / SHUTDOWN UNCONFIRMED: "+(after?.toString() ?: "no reply")
      }else "$path faded / shutdown disabled"
     }
    } catch(e:Exception){"M32 aborted: "+(e.message?:"connection or verification failed")}
