@@ -28,6 +28,20 @@ class FadeService : Service() {
   if(intent?.action=="WAKE" && prefs.getLong("active_target",0L)<=0){stopSelf();return START_NOT_STICKY}
   if(intent?.action=="WAKE" && (original!=null || target>0L && prefs.getString("active_status","") in listOf("FADING","M32_SEQUENCE")))return START_STICKY
   if(intent?.action=="CANCEL"){cancel();return START_NOT_STICKY}
+  if(intent?.action=="OVERTIME"){
+   val old=prefs.getLong("active_target",0L)
+   val minutes=intent.getIntExtra("minutes",0)
+   if(minutes in listOf(5,10,15,30)&&old-System.currentTimeMillis()>15000L&&prefs.getString("active_status","")=="ARMED"&&original==null&&mixerJob?.isAlive!=true){
+    val next=old+minutes*60000L
+    if(!prefs.contains("daily_base_target"))prefs.edit().putLong("daily_base_target",old).commit()
+    TimerAlarm.cancel(this)
+    prefs.edit().putLong("active_target",next).commit()
+    return onStartCommand(Intent(this,FadeService::class.java).setAction("WAKE"),flags,startId)
+   }
+   if(target<=0L)stopSelf()
+   return START_NOT_STICKY
+  }
+
   if(intent==null || intent.action=="WAKE"){
    val savedTarget=prefs.getLong("active_target",0L)
    val savedStatus=prefs.getString("active_status","")
@@ -42,6 +56,7 @@ class FadeService : Service() {
   mixerCancelled=false;mixerResult=""
   handler.removeCallbacksAndMessages(null)
   val request=intent?.takeUnless { it.action=="WAKE" }
+  if(request!=null)prefs.edit().remove("daily_base_target").apply()
   target=request?.getLongExtra("target",0) ?: prefs.getLong("active_target",0L)
   test=request?.getBooleanExtra("test",false) ?: prefs.getBoolean("active_test",false)
   repeat=request?.getBooleanExtra("repeat",false) ?: prefs.getBoolean("active_repeat",false)
@@ -141,11 +156,12 @@ class FadeService : Service() {
    if(lock&&!test) { val admin=getSystemService(DevicePolicyManager::class.java); result=if(admin.isAdminActive(ComponentName(this@FadeService,FadeAdmin::class.java)) && runCatching { admin.lockNow() }.isSuccess) result+" / LOCK REQUESTED" else result+" / LOCK FAILED" }
    prefs.edit().putString("last_result",result).putLong("last_run",System.currentTimeMillis()).apply()
    if(repeat&&!test){
-    target=Calendar.getInstance().apply { timeInMillis=target;add(Calendar.DAY_OF_YEAR,1) }.timeInMillis
+    target=Calendar.getInstance().apply { timeInMillis=prefs.getLong("daily_base_target",target);add(Calendar.DAY_OF_YEAR,1);while(timeInMillis<=System.currentTimeMillis())add(Calendar.DAY_OF_YEAR,1) }.timeInMillis
+    prefs.edit().remove("daily_base_target").apply()
     wake?.let { if(it.isHeld)it.release() }
     save("ARMED");waitForTarget()
    }else{target=0;save(result);stopSelf()}
  }
- private fun cancel(){mixerCancelled=true;mixerJob?.interrupt();TimerAlarm.cancel(this);handler.removeCallbacksAndMessages(null);original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };original=null;target=0;save("CANCELLED");stopSelf()}
+ private fun cancel(){prefs.edit().remove("daily_base_target").apply();mixerCancelled=true;mixerJob?.interrupt();TimerAlarm.cancel(this);handler.removeCallbacksAndMessages(null);original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };original=null;target=0;save("CANCELLED");stopSelf()}
  override fun onDestroy(){mixerCancelled=true;mixerJob?.interrupt();handler.removeCallbacksAndMessages(null); original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };wake?.let{if(it.isHeld)it.release()};super.onDestroy()}
 }
