@@ -791,6 +791,10 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var fbCounts by remember { mutableStateOf(List(31){0}) }
  var previousRed by remember { mutableStateOf(emptySet<Int>()) }
  var reference by remember(mixer,activeIp){mutableStateOf<List<Float>?>(null)}
+ var targetCurve by remember { mutableIntStateOf(rp.getInt("target_curve",0).coerceIn(0,3)) }
+ var targetLevel by remember { mutableFloatStateOf(rp.getFloat("target_level",-40f).coerceIn(-100f,0f)) }
+ LaunchedEffect(targetCurve,targetLevel){rp.edit().putInt("target_curve",targetCurve).putFloat("target_level",targetLevel).apply()}
+
  LaunchedEffect(fbStrength,fbEnabled){
   val red=if(fbEnabled)fbStrength.indices.filter{fbStrength[it]>=.85f}.toSet() else emptySet()
   val fresh=red-previousRed
@@ -999,7 +1003,14 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     Text("FB Line Height: "+(fbHeight*100).toInt()+"%")
     Slider(value=fbHeight,onValueChange={fbHeight=it},valueRange=.1f..1f)
     TextButton(onClick={fbHistoryOpen=true}){Text("FB History / Assist")}
-    TextButton(onClick={reference=levels.toList()}){Text("Capture RTA Reference")}
+    Text("RTA Reference / Target Curve")
+    Row { listOf("Off","Flat","Gentle","Bass tilt").forEachIndexed{i,label->TextButton(onClick={targetCurve=i;if(i!=0)reference=null}){Text((if(targetCurve==i)"● " else "")+label,fontSize=11.sp)}} }
+    if(targetCurve!=0){
+     Text("Target at 1 kHz: "+targetLevel.toInt()+" dB (display reference)")
+     Slider(value=targetLevel,onValueChange={targetLevel=it},valueRange=-100f..0f)
+     Text("Illustrative shape · use calibrated measurement for SPL",fontSize=11.sp)
+    }
+    TextButton(onClick={targetCurve=0;reference=levels.toList()}){Text("Capture RTA Reference")}
     if(reference!=null)TextButton(onClick={reference=null}){Text("Clear RTA Reference")}
     Text("Connection: "+status+" / "+if(peq){if(peqLive)"PEQ LIVE" else "PEQ HOLD"}else eqStatus)
     if(mixer){
@@ -1092,10 +1103,10 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    }
   },confirmButton={TextButton(onClick={peakMenu=false}){Text("Close")}})
   if(peq){
-   PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbStrength else emptyList(),fbLabels,fbHeight,reference?.map{it+offset},peqHistoryRequest,peqHistoryAction,{peqSnapshot=it},Modifier.fillMaxWidth().weight(1f))
+   PeqPanel(activeIp,mixBus,mixer,confirmed,{confirmed=false},{peqLive=it},levels.map{it+offset},floor,offset,peakHold,peakReset,if(fbEnabled)fbStrength else emptyList(),fbLabels,fbHeight,(if(targetCurve==0)reference?.map{it+offset} else bandHz.map{hz->val oct=log2(hz/1000f);targetLevel+when(targetCurve){2->(-oct*1.0f).coerceIn(-8f,6f);3->(-oct*1.5f).coerceIn(-10f,9f);else->0f}}),peqHistoryRequest,peqHistoryAction,{peqSnapshot=it},Modifier.fillMaxWidth().weight(1f))
   } else if(geq) {
    val g=gains
-   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbStrength else emptyList(),fbLabels=fbLabels,fbHeight=fbHeight,reference=reference?.map{it+offset},onDragState={if(it){dragBefore=gains?.toList()}else{val before=dragBefore;val after=gains;if(before!=null&&after!=null){val changes=before.indices.filter{kotlin.math.abs(before[it]-after[it])>.01f}.map{Triple(it,before[it],after[it])};if(changes.isNotEmpty()){geqUndo=(geqUndo+changes).takeLast(50);geqRedo=emptyList()}};dragBefore=null};dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
+   GeqCanvas(levels.map{it+offset},g?:List(31){0f},floor,mode,history,offset,peakHold,peakReset,mixer,Modifier.fillMaxWidth().weight(1f),confirmed&&online&&g!=null&&mixer,fbBands=if(fbEnabled)fbStrength else emptyList(),fbLabels=fbLabels,fbHeight=fbHeight,reference=(if(targetCurve==0)reference?.map{it+offset} else bandHz.map{hz->val oct=log2(hz/1000f);targetLevel+when(targetCurve){2->(-oct*1.0f).coerceIn(-8f,6f);3->(-oct*1.5f).coerceIn(-10f,9f);else->0f}}),onDragState={if(it){dragBefore=gains?.toList()}else{val before=dragBefore;val after=gains;if(before!=null&&after!=null){val changes=before.indices.filter{kotlin.math.abs(before[it]-after[it])>.01f}.map{Triple(it,before[it],after[it])};if(changes.isNotEmpty()){geqUndo=(geqUndo+changes).takeLast(50);geqRedo=emptyList()}};dragBefore=null};dragActive=it;lastEdit=android.os.SystemClock.elapsedRealtime()}){i,v->
     if(confirmed && online && mixer){
      lastEdit=android.os.SystemClock.elapsedRealtime()
      if(!dragActive){val old=gains?.getOrNull(i);if(old!=null&&kotlin.math.abs(old-v)>.01f){geqUndo=(geqUndo+Triple(i,old,v)).takeLast(50);geqRedo=emptyList()}}
@@ -1529,10 +1540,10 @@ private fun DrawScope.drawRtaReference(reference:List<Float>?,floor:Float,logAxi
  drawPath(p,Color.Cyan.copy(alpha=.75f),style=Stroke(1.dp.toPx(),pathEffect=androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(),4.dp.toPx()))))
 }
 
-private val backupFloatKeys=setOf("alert_width","alert_speed","alert_brightness","fbHeight","fb_height","fbSensitivity","fbGain","offset","floor")
+private val backupFloatKeys=setOf("alert_width","alert_speed","alert_brightness","fbHeight","fb_height","fbSensitivity","fbGain","offset","floor","target_level")
 private val backupBooleanKeys=setOf("animated_logo","fb_flash","fade_flash","single_alert_color","alert_enabled","playing_flash","rta_page","m32_fade","m32_shutdown","lock","repeat","mixer","geq","fbEnabled","fb_labels","peq","smart_fb")
 private val backupStringKeys=setOf("band_schedule","m32_fader","ip","mode","style")
-private fun backupKeys(group:String)=if(group=="fade_settings")setOf("animated_logo","band_schedule","clock_style","shortcut_seconds","fb_flash","fade_flash","single_alert_color","alert_color_index","alert_enabled","alert_width","alert_speed","alert_brightness","alert_style","alert_position","playing_flash","rta_page","m32_fade","m32_fader","m32_shutdown","lock","hour","minute","repeat")else setOf("mixer","ip","geq","averaging","peakHold","offset","rack","bank","fbEnabled","fbSensitivity","fb_labels","fb_height","peq","mixBus","fbGain","floor","seconds","mode","style","smart_fb")
+private fun backupKeys(group:String)=if(group=="fade_settings")setOf("animated_logo","band_schedule","clock_style","shortcut_seconds","fb_flash","fade_flash","single_alert_color","alert_color_index","alert_enabled","alert_width","alert_speed","alert_brightness","alert_style","alert_position","playing_flash","rta_page","m32_fade","m32_fader","m32_shutdown","lock","hour","minute","repeat")else setOf("mixer","ip","geq","averaging","peakHold","offset","rack","bank","fbEnabled","fbSensitivity","fb_labels","fb_height","peq","mixBus","fbGain","floor","seconds","mode","style","smart_fb","target_curve","target_level")
 private fun validateKaiBackup(raw:String):org.json.JSONObject{
  val data=org.json.JSONObject(raw);require(data.getString("format")=="KaiAutoFade"&&data.getInt("version")==1)
  for(group in listOf("fade_settings","rta_settings")){val obj=data.getJSONObject(group);obj.keys().forEach{k->if(k in backupKeys(group)){val v=obj.get(k);require(when(k){in backupBooleanKeys->v is Boolean;in backupStringKeys->v is String;else->v is Number&&v.toDouble().isFinite()});if(v is Number){val range=when(k){"hour"->0.0..23.0;"minute"->0.0..59.0;"rack"->1.0..8.0;"bank"->0.0..1.0;"mixBus"->1.0..16.0;"shortcut_seconds"->1.0..15.0;"alert_width"->1.0..12.0;"alert_speed"->.25..2.0;"alert_brightness","fb_height"->.1..1.0;"floor"->-120.0..-30.0;else->-10000.0..10000.0};require(v.toDouble() in range)}}}}
