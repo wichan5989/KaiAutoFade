@@ -789,6 +789,21 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var status by remember { mutableStateOf("Connecting") }
  var fbHistoryOpen by remember { mutableStateOf(false) }
  var fbCounts by remember { mutableStateOf(List(31){0}) }
+ val fbTimeline=remember(mixer,activeIp){ArrayDeque<List<Float>>()}
+ var fbTimelineView by remember(mixer,activeIp){mutableStateOf(emptyList<List<Float>>())}
+ LaunchedEffect(mixer,activeIp,fbEnabled){
+  while(isActive){
+   if(fbEnabled){
+    val fresh=android.os.SystemClock.elapsedRealtime()-fbAt<=500L
+    fbTimeline.addLast(if(fresh)fbStrength.toList() else List(31){-1f})
+    while(fbTimeline.size>300)fbTimeline.removeFirst()
+    if(fbHistoryOpen)fbTimelineView=fbTimeline.toList()
+   }
+   delay(200)
+  }
+ }
+ LaunchedEffect(fbHistoryOpen){if(fbHistoryOpen)fbTimelineView=fbTimeline.toList()}
+
  var previousRed by remember { mutableStateOf(emptySet<Int>()) }
  var reference by remember(mixer,activeIp){mutableStateOf<List<Float>?>(null)}
  var targetCurve by remember { mutableIntStateOf(rp.getInt("target_curve",0).coerceIn(0,3)) }
@@ -1065,6 +1080,22 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
      Text("Listen and recheck RTA before another cut",fontSize=11.sp)
      HorizontalDivider()
     }
+    Text("FB confidence history · last 60 s")
+    Canvas(Modifier.fillMaxWidth().height(150.dp)){
+     val rows=fbTimelineView
+     val cw=size.width/31f;val rh=size.height/300f
+     drawRect(Color(0xFF101923))
+     rows.forEachIndexed{j,row->
+      val y=size.height-(rows.size-j)*rh
+      row.forEachIndexed{i,v->
+       val c=when{v<0f->Color(0xFF30343A);v>=.85f->Color.Red;v>=.60f->Color(0xFFFF9800);v>=.025f->Color.Yellow.copy(alpha=v.coerceIn(.12f,1f));else->Color.Transparent}
+       if(c!=Color.Transparent)drawRect(c,Offset(i*cw,y),androidx.compose.ui.geometry.Size(cw,rh))
+      }
+     }
+    }
+    Text("20 Hz       100       1k       10k       20k",fontSize=10.sp)
+    Text("Newest at bottom · gray = no fresh data",fontSize=11.sp)
+    TextButton(onClick={fbTimeline.clear();fbTimelineView=emptyList()}){Text("Clear FB timeline")}
     Text("Red events · current session")
     fbCounts.indices.filter{fbCounts[it]>0}.sortedByDescending{fbCounts[it]}.forEach{i->Text("${bandHz[i]} Hz · ${fbCounts[i]} events")}
     if(fbCounts.all{it==0})Text("No red events")
