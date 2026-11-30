@@ -83,15 +83,15 @@ class AutoMusicService:Service(){
   return START_NOT_STICKY
  }
  private fun state(playing:Boolean){musicPrefs(this).edit().putBoolean("playing",playing).apply();session?.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT).setState(if(playing)PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,0,if(playing)1f else 0f).build())}
- private fun next(){if(musicPrefs(this).getBoolean("stop_after",false)){musicPrefs(this).edit().putBoolean("stop_after",false).apply();stopSelf();return};index++;if(index>=tracks.size){if(loop==2)index=0 else{stopSelf();return}};play()}
+ private fun next(){val active=tracks.getOrNull(index);if(!musicPrefs(this).getBoolean("shuffle",false)){val updated=(musicPrefs(this).getString("tracks","")?:"").lines().filter{it.isNotBlank()};if(active in updated){tracks=updated;index=tracks.indexOf(active)}};loop=musicPrefs(this).getInt("loop",0);if(musicPrefs(this).getBoolean("stop_after",false)){musicPrefs(this).edit().putBoolean("stop_after",false).apply();stopSelf();return};index++;if(index>=tracks.size){if(loop==2)index=0 else{stopSelf();return}};play()}
  private fun play(){
   player?.release();player=null
   if(tracks.isEmpty()){stopSelf();return}
   musicPrefs(this).edit().putString("current",tracks[index]).putString("next",tracks.getOrNull(index+1)?:if(loop==2)tracks.first() else "").apply()
-  try{player=MediaPlayer().apply{setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());setDataSource(this@AutoMusicService,Uri.parse(tracks[index]));isLooping=false;setOnCompletionListener{if(loop==1&&!musicPrefs(this@AutoMusicService).getBoolean("stop_after",false))play() else next()};setOnErrorListener{_,_,_->skipBad();true};setOnPreparedListener{failed=0;it.start();state(true)};prepareAsync()}}catch(e:Exception){skipBad()}
+  try{player=MediaPlayer().apply{setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());setDataSource(this@AutoMusicService,Uri.parse(tracks[index]));isLooping=false;setOnCompletionListener{loop=musicPrefs(this@AutoMusicService).getInt("loop",0);if(loop==1&&!musicPrefs(this@AutoMusicService).getBoolean("stop_after",false))play() else next()};setOnErrorListener{_,_,_->skipBad();true};setOnPreparedListener{failed=0;it.start();state(true)};prepareAsync()}}catch(e:Exception){skipBad()}
  }
  private fun skipBad(){failed++;if(failed>=tracks.size){stopSelf();return};index=(index+1)%tracks.size;handler.post{play()}}
- override fun onDestroy(){handler.removeCallbacksAndMessages(null);state(false);player?.release();session?.release();super.onDestroy()}
+ override fun onDestroy(){handler.removeCallbacksAndMessages(null);state(false);musicPrefs(this).edit().remove("current").remove("next").putInt("position",0).putInt("duration",0).apply();player?.release();session?.release();super.onDestroy()}
 }
 @Composable internal fun AutoMusicDialog(c:Context,onClose:()->Unit){
  val p=remember{musicPrefs(c)}
@@ -101,9 +101,9 @@ class AutoMusicService:Service(){
  var message by remember{mutableStateOf("")}
  var daily by remember{mutableStateOf(p.getBoolean("daily",false))}
  var playlistName by remember{mutableStateOf("Default")}
- var savedNames by remember{mutableStateOf(p.getStringSet("playlist_names",emptySet())?.sorted()?:emptyList())}
+ var savedNames by remember{mutableStateOf<List<String>>(p.getStringSet("playlist_names",emptySet<String>())?.sorted()?:emptyList<String>())}
  val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
-  tracks=uris.mapNotNull{u->runCatching{c.contentResolver.takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);u.toString()}.getOrNull()}
+  tracks=(tracks+uris.mapNotNull{u->runCatching{c.contentResolver.takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);u.toString()}.getOrNull()}).distinct()
   p.edit().putString("tracks",tracks.joinToString("\n")).apply()
  }
  val folder=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->
@@ -116,7 +116,7 @@ class AutoMusicService:Service(){
     c.contentResolver.query(children,arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE),null,null,null)?.use{cur->
      while(cur.moveToNext()&&found.size<2000){val name=cur.getString(1)?:"";val mime=cur.getString(2)?:"";if(mime.startsWith("audio/")||mime=="video/mp4"||name.substringAfterLast('.').lowercase() in listOf("mp3","wav","mp4","m4a","flac","ogg"))found.add(name to android.provider.DocumentsContract.buildDocumentUriUsingTree(uri,cur.getString(0)).toString())}
     }
-    tracks=found.sortedBy{it.first.lowercase()}.map{it.second};p.edit().putString("tracks",tracks.joinToString("\n")).apply();message="Folder: ${tracks.size} tracks"
+    tracks=(tracks+found.sortedBy{it.first.lowercase()}.map{it.second}).distinct();p.edit().putString("tracks",tracks.joinToString("\n")).apply();message="Folder: ${tracks.size} tracks"
    }.onFailure{message="Cannot read folder"}
   }
  }
@@ -153,7 +153,7 @@ class AutoMusicService:Service(){
   TextButton(onClick={val a=c.getSystemService(AlarmManager::class.java);listOf("PLAY","OPEN").forEach{a.cancel(musicAlarm(c,it))};p.edit().putBoolean("play_armed",false).putBoolean("open_armed",false).apply();message="ยกเลิกเวลาแล้ว"}){Text("ยกเลิกเวลา")}
   Text(message)
  }
- Column(Modifier.weight(1f).padding(4.dp)){Text("PLAYLIST · "+tracks.size+" เพลง");LazyColumn(Modifier.weight(1f)){itemsIndexed(tracks){idx,u->Row(Modifier.fillMaxWidth().background(if(u==current)Color(0xFF176B68) else if(u==next)Color(0xFF34465A) else Color.Transparent)){Text((if(u==current)"▶ " else if(u==next)"ถัดไป · " else "${idx+1}. ")+(names[u]?:u),Modifier.weight(1f).padding(8.dp),maxLines=1);TextButton(onClick={send("SELECT",u)}){Text("▶")}}}}}
+ Column(Modifier.weight(1f).padding(4.dp)){Text("PLAYLIST · "+tracks.size+" เพลง");LazyColumn(Modifier.weight(1f)){itemsIndexed(tracks){idx,u->Row(Modifier.fillMaxWidth().background(if(u==current)Color(0xFF176B68) else if(u==next)Color(0xFF34465A) else Color.Transparent)){Text((if(u==current)"▶ " else if(u==next)"ถัดไป · " else "${idx+1}. ")+(names[u]?:u),Modifier.weight(1f).padding(8.dp),maxLines=1);TextButton(enabled=idx>0&&!shuffle,onClick={val list=tracks.toMutableList();java.util.Collections.swap(list,idx,idx-1);tracks=list;p.edit().putString("tracks",tracks.joinToString("\n")).apply()}){Text("↑")};TextButton(enabled=idx<tracks.lastIndex&&!shuffle,onClick={val list=tracks.toMutableList();java.util.Collections.swap(list,idx,idx+1);tracks=list;p.edit().putString("tracks",tracks.joinToString("\n")).apply()}){Text("↓")};TextButton(onClick={send("SELECT",u)}){Text("▶")}}}}}
  }
  }}}
 }
