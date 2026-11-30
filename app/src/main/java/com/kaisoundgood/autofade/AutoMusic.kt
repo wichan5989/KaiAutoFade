@@ -38,6 +38,7 @@ class AutoMusicReceiver:BroadcastReceiver(){
  override fun onReceive(c:Context,i:Intent){
   val p=musicPrefs(c)
   val kind=i.action
+  if(kind==Intent.ACTION_BOOT_COMPLETED){for(k in listOf("PLAY","OPEN")){val prefix=k.lowercase();if(p.getBoolean(prefix+"_armed",false)){if(!scheduleMusic(c,k,p.getInt(prefix+"_hour",20),p.getInt(prefix+"_minute",0)))p.edit().putBoolean(prefix+"_armed",false).apply()}};return}
   if(kind=="PLAY"&&p.getBoolean("play_armed",false)){
    val daily=p.getBoolean("daily",false)
    p.edit().putBoolean("play_armed",daily).apply()
@@ -63,6 +64,7 @@ class AutoMusicService:Service(){
  private val tick=object:Runnable{override fun run(){val a=player;runCatching{musicPrefs(this@AutoMusicService).edit().putInt("position",a?.currentPosition?:0).putInt("duration",a?.duration?:0).apply()};handler.postDelayed(this,500)}}
  override fun onBind(i:Intent?):IBinder?=null
  override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int{
+  if(i?.action in listOf("PAUSE","NEXT","PREV","SEEK")&&player==null){stopSelf();return START_NOT_STICKY}
   if(i?.action=="PAUSE"){runCatching{player?.pause()};state(false);return START_NOT_STICKY}
   if(i?.action=="RESUME"&&player!=null){runCatching{player?.start();state(true)};return START_NOT_STICKY}
   if(i?.action=="NEXT"&&player!=null){next();return START_NOT_STICKY}
@@ -78,7 +80,7 @@ class AutoMusicService:Service(){
   loop=p.getInt("loop",0);index=if(i?.action=="SELECT")tracks.indexOf(i.getStringExtra("uri")).coerceAtLeast(0) else 0
   failed=0;handler.removeCallbacks(tick);handler.post(tick)
   session?.release()
-  session=MediaSession(this,"KaiAutoMusic").apply{setCallback(object:MediaSession.Callback(){override fun onPause(){player?.pause();state(false)};override fun onPlay(){player?.start();state(true)};override fun onStop(){stopSelf()};override fun onSkipToNext(){next()}});isActive=true}
+  session=MediaSession(this,"KaiAutoMusic").apply{setCallback(object:MediaSession.Callback(){override fun onPause(){runCatching{player?.pause();state(false)}};override fun onPlay(){runCatching{player?.start();state(true)}};override fun onStop(){stopSelf()};override fun onSkipToNext(){next()}});isActive=true}
   play()
   return START_NOT_STICKY
  }
@@ -127,13 +129,14 @@ class AutoMusicService:Service(){
  LaunchedEffect(Unit){while(true){current=p.getString("current","")?:"";next=p.getString("next","")?:"";playing=p.getBoolean("playing",false);pos=p.getInt("position",0);dur=p.getInt("duration",0);stopAfter=p.getBoolean("stop_after",false);delay(500)}}
  fun send(action:String,uri:String?=null){val i=Intent(c,AutoMusicService::class.java).setAction(action);if(uri!=null)i.putExtra("uri",uri);if(action=="PLAY"||action=="SELECT")c.startForegroundService(i) else c.startService(i)}
  fun name(u:String):String=runCatching{c.contentResolver.query(Uri.parse(u),arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}}.getOrNull()?:Uri.parse(u).lastPathSegment.orEmpty()
- val names=remember(tracks){tracks.associateWith{ name(it) }}
+ var names by remember{mutableStateOf<Map<String,String>>(emptyMap())}
+ LaunchedEffect(tracks){names=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){tracks.associateWith{ name(it) }}}
  Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)){Surface(Modifier.fillMaxSize()){Column(Modifier.padding(8.dp)){
  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("KAI SOUNDGOOD · OFFLINE MUSIC");TextButton(onClick=onClose){Text("HOME")}}
  Row(Modifier.weight(1f)){Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
  Text(if(playing)"● NOW PLAYING" else "STANDBY",color=if(playing)Color(0xFF36D6BC)else Color.Gray,fontSize=22.sp)
- Text(names[current]?:name(current),fontSize=18.sp,maxLines=2)
- Text("ถัดไป: "+(names[next]?:name(next)),maxLines=1)
+ Text(names[current]?:current.substringAfterLast("/"),fontSize=18.sp,maxLines=2)
+ Text("ถัดไป: "+(names[next]?:next.substringAfterLast("/")),maxLines=1)
  Slider(value=pos.toFloat().coerceIn(0f,dur.coerceAtLeast(1).toFloat()),onValueChange={pos=it.toInt()},onValueChangeFinished={if(dur>0)c.startService(Intent(c,AutoMusicService::class.java).setAction("SEEK").putExtra("ms",pos))},valueRange=0f..dur.coerceAtLeast(1).toFloat())
  Text(String.format(java.util.Locale.US,"%02d:%02d / %02d:%02d",pos/60000,pos/1000%60,dur/60000,dur/1000%60))
  Row{TextButton(onClick={send("PREV")}){Text("PREV")};TextButton(onClick={send(if(playing)"PAUSE" else if(current.isNotEmpty())"RESUME" else "PLAY")}){Text(if(playing)"PAUSE" else "PLAY")};TextButton(onClick={send("NEXT")}){Text("NEXT")}}
