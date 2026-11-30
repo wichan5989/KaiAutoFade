@@ -94,6 +94,7 @@ class FadeService : Service() {
    runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,(original!!*(1-p*p*(3-2*p))).toInt(),0) }
    if(p<1){handler.postDelayed(this,50);return}
    runCatching { audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)); audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)) }
+   AutoMusicService.pauseForFade()
    original=null
    handler.postDelayed({ startMixerSequence() },1000)
   }
@@ -113,6 +114,7 @@ class FadeService : Service() {
   if(target<=0)return
   if(test || !mixerEnabled){finishFade();return}
   scheduledBandNow()?.let{mixerResult="M32 skipped: scheduled band active ($it)";finishFade();return}
+  if(!AutoMusicService.pauseForFade()){mixerResult="M32 skipped: local playback pause failed";finishFade();return}
   if(audio.getStreamVolume(AudioManager.STREAM_MUSIC)!=0){mixerResult="M32 skipped: audio not stopped";finishFade();return}
   progress("FADER",0f)
   save("M32_SEQUENCE")
