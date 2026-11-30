@@ -46,7 +46,7 @@ class AutoMusicReceiver:BroadcastReceiver(){
    val daily=p.getBoolean("daily",false)
    p.edit().putBoolean("play_armed",daily).apply()
    if(daily&&!scheduleMusic(c,"PLAY",p.getInt("play_hour",20),p.getInt("play_minute",0)))p.edit().putBoolean("play_armed",false).apply()
-   runCatching{c.startForegroundService(Intent(c,AutoMusicService::class.java).setAction("PLAY"))}
+   runCatching{c.startForegroundService(Intent(c,AutoMusicService::class.java).setAction("SCHEDULED_PLAY"))}
   }else if(kind=="OPEN"&&p.getBoolean("open_armed",false)){
    p.edit().putBoolean("open_armed",false).apply()
    val n=c.getSystemService(NotificationManager::class.java)
@@ -61,8 +61,12 @@ class AutoMusicService:Service(){
   @Volatile internal var active:AutoMusicService?=null
   internal fun pauseForFade():Boolean {val service=active?:return true;return service.pauseSafely()}
  }
- private var fadePaused=false
- private fun pauseSafely():Boolean {fadePaused=true;return runCatching{val p=player;if(p!=null&&p.isPlaying)p.pause();state(false);p?.isPlaying!=true}.getOrDefault(false)}
+ @Volatile private var fadePaused=false
+ @Volatile private var raiseGeneration=0
+ private var raisePending=false
+ private fun raiseFader(){val p=musicPrefs(this);val path=p.getString("armed_up_path","/dca/6/fader")?:"";val db=p.getFloat("armed_up_db",-15f).coerceIn(-60f,0f);val generation=++raiseGeneration;val target=when{db>=-10f->(db+30f)/40f;db>=-30f->(db+50f)/80f;else->(db+70f)/160f};Thread{val result=runCatching{require(path.matches(Regex("""/(dca/[1-8]/fader|ch/(0[1-9]|[12][0-9]|3[0-2])/mix/fader|bus/(0[1-9]|1[0-6])/mix/fader|main/st/mix/fader)""")));java.net.DatagramSocket().use{sock->sock.connect(java.net.InetAddress.getByName("192.168.0.100"),10023);sock.soTimeout=700;fun str(v:String):ByteArray{val b=(v+"\u0000").toByteArray();return b+ByteArray((4-b.size%4)%4)};fun send(addr:String,v:Float?=null){val b=str(addr)+(if(v==null)byteArrayOf() else str(",f")+java.nio.ByteBuffer.allocate(4).putFloat(v).array());sock.send(java.net.DatagramPacket(b,b.size))};fun read(addr:String,tag:String):java.nio.ByteBuffer{send(addr);val packet=java.net.DatagramPacket(ByteArray(1024),1024);sock.receive(packet);val b=java.nio.ByteBuffer.wrap(packet.data,0,packet.length);fun field():String{val start=b.position();while(b.hasRemaining()&&b.get()!=0.toByte()){};val end=b.position()-1;b.position((b.position()+3) and -4);return String(packet.data,start,end-start)};require(field()==addr&&field()==tag);return b};require(read("/-stat/lock",",i").int==0){"Mixer locked"};val start=read(path,",f").float;require(start in 0f..1f);if(start>=target)return@use;val begin=android.os.SystemClock.elapsedRealtime();while(true){check(!fadePaused&&generation==raiseGeneration);check(getSharedPreferences("fade_settings",0).getString("active_status","") !in listOf("FADING","M32_SEQUENCE"));val f=((android.os.SystemClock.elapsedRealtime()-begin)/5000f).coerceIn(0f,1f);send(path,start+(target-start)*f);if(f>=1f)break;Thread.sleep(50)};require(kotlin.math.abs(read(path,",f").float-target)<.005f){"Readback mismatch"}};"M32 FADER UP OK"}.getOrElse{"M32 UP FAILED: "+(it.message?:"connection")};p.edit().putString("up_result",result).apply()}.start()}
+
+ private fun pauseSafely():Boolean {fadePaused=true;raisePending=false;raiseGeneration++;return runCatching{val p=player;if(p!=null&&p.isPlaying)p.pause();state(false);p?.isPlaying!=true}.getOrDefault(false)}
  private var player:MediaPlayer?=null
  private var session:MediaSession?=null
  private var tracks=emptyList<String>()
@@ -80,7 +84,8 @@ class AutoMusicService:Service(){
   if(i?.action=="PREV"&&player!=null){index=(index-1).coerceAtLeast(0);play();return START_NOT_STICKY}
   if(i?.action=="SEEK"&&player!=null){runCatching{player?.seekTo(i.getIntExtra("ms",0))};return START_NOT_STICKY}
   if(i?.action=="STOP"){stopSelf();return START_NOT_STICKY}
-  active=this;fadePaused=false
+  active=this;fadePaused=false;raiseGeneration++;raisePending=i?.action=="SCHEDULED_PLAY"&&musicPrefs(this).getBoolean("armed_up",false)
+  if(i?.action=="SCHEDULED_PLAY"&&getSharedPreferences("fade_settings",0).getString("active_status","") in listOf("FADING","M32_SEQUENCE")){stopSelf();return START_NOT_STICKY}
   val nm=getSystemService(NotificationManager::class.java)
   nm.createNotificationChannel(NotificationChannel("auto_music","Auto Music",NotificationManager.IMPORTANCE_LOW))
   val stop=PendingIntent.getService(this,84,Intent(this,AutoMusicService::class.java).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -101,16 +106,18 @@ class AutoMusicService:Service(){
   player?.release();player=null
   if(tracks.isEmpty()){stopSelf();return}
   musicPrefs(this).edit().putString("current",tracks[index]).putString("next",if(loop==1)tracks[index] else tracks.getOrNull(index+1)?:if(loop==2)tracks.first() else "").putString("play_order",tracks.joinToString("\n")).apply()
-  try{player=MediaPlayer().apply{setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());setDataSource(this@AutoMusicService,Uri.parse(tracks[index]));isLooping=false;setOnCompletionListener{loop=musicPrefs(this@AutoMusicService).getInt("loop",0);if(loop==1&&musicPrefs(this@AutoMusicService).getString("manual_next","").isNullOrEmpty()&&!musicPrefs(this@AutoMusicService).getBoolean("stop_after",false))play() else next()};setOnErrorListener{_,_,_->skipBad();true};setOnPreparedListener{failed=0;musicPrefs(this@AutoMusicService).edit().putInt("audio_session",it.audioSessionId).apply();if(!fadePaused){it.start();state(true)}else state(false)};prepareAsync()}}catch(e:Exception){skipBad()}
+  try{player=MediaPlayer().apply{setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());setDataSource(this@AutoMusicService,Uri.parse(tracks[index]));isLooping=false;setOnCompletionListener{loop=musicPrefs(this@AutoMusicService).getInt("loop",0);if(loop==1&&musicPrefs(this@AutoMusicService).getString("manual_next","").isNullOrEmpty()&&!musicPrefs(this@AutoMusicService).getBoolean("stop_after",false))play() else next()};setOnErrorListener{_,_,_->skipBad();true};setOnPreparedListener{failed=0;musicPrefs(this@AutoMusicService).edit().putInt("audio_session",it.audioSessionId).apply();if(!fadePaused){it.start();state(true);if(raisePending){raisePending=false;raiseFader()}}else state(false)};prepareAsync()}}catch(e:Exception){skipBad()}
  }
  private fun skipBad(){failed++;if(failed>=tracks.size){stopSelf();return};index=(index+1)%tracks.size;handler.post{play()}}
- override fun onDestroy(){if(active===this)active=null;handler.removeCallbacksAndMessages(null);state(false);musicPrefs(this).edit().remove("current").remove("next").remove("manual_next").remove("play_order").remove("audio_session").putInt("position",0).putInt("duration",0).apply();player?.release();session?.release();super.onDestroy()}
+ override fun onDestroy(){raiseGeneration++;if(active===this)active=null;handler.removeCallbacksAndMessages(null);state(false);musicPrefs(this).edit().remove("current").remove("next").remove("manual_next").remove("play_order").remove("audio_session").putInt("position",0).putInt("duration",0).apply();player?.release();session?.release();super.onDestroy()}
 }
 @Composable internal fun AutoMusicDialog(c:Context,onClose:()->Unit){
  val p=remember{musicPrefs(c)}
  var tracks by remember{mutableStateOf((p.getString("tracks","")?:"").lines().filter{it.isNotBlank()})}
  var loop by remember{mutableStateOf(p.getInt("loop",0))}
  var shuffle by remember{mutableStateOf(p.getBoolean("shuffle",false))}
+ var up by remember{mutableStateOf(p.getBoolean("up",false))};var upPath by remember{mutableStateOf(p.getString("up_path","/dca/6/fader")?:"/dca/6/fader")};var upDb by remember{mutableStateOf(p.getFloat("up_db",-15f))};var upMenu by remember{mutableStateOf(false)}
+ val targets=(1..8).map{"DCA $it" to "/dca/$it/fader"}+(1..32).map{"CH $it" to String.format(java.util.Locale.US,"/ch/%02d/mix/fader",it)}+(1..16).map{"BUS $it" to String.format(java.util.Locale.US,"/bus/%02d/mix/fader",it)}+listOf("Main LR" to "/main/st/mix/fader")
  var timerOpen by remember{mutableStateOf(false)};var playlistOpen by remember{mutableStateOf(false)};var addOpen by remember{mutableStateOf(false)}
  var message by remember{mutableStateOf("")}
  var daily by remember{mutableStateOf(p.getBoolean("daily",false))}
@@ -135,7 +142,7 @@ class AutoMusicService:Service(){
   }
  }
  fun pickTime(kind:String){val now=Calendar.getInstance();TimePickerDialog(c,{_,h,m->
-  if(kind=="PLAY"&&tracks.isEmpty()){message="เลือกเพลงก่อน"}else if(scheduleMusic(c,kind,h,m)){p.edit().putBoolean(if(kind=="PLAY")"play_armed" else "open_armed",true).putInt(if(kind=="PLAY")"play_hour" else "open_hour",h).putInt(if(kind=="PLAY")"play_minute" else "open_minute",m).apply();message=kind+" "+String.format(java.util.Locale.US,"%02d:%02d",h,m)}else message="กรุณาอนุญาต Alarms & reminders ใน Android Settings"
+  if(kind=="PLAY"&&tracks.isEmpty()){message="เลือกเพลงก่อน"}else if(scheduleMusic(c,kind,h,m)){p.edit().putBoolean(if(kind=="PLAY")"play_armed" else "open_armed",true).putInt(if(kind=="PLAY")"play_hour" else "open_hour",h).putInt(if(kind=="PLAY")"play_minute" else "open_minute",m).apply();if(kind=="PLAY")p.edit().putBoolean("armed_up",up).putString("armed_up_path",upPath).putFloat("armed_up_db",upDb).apply();message=kind+" "+String.format(java.util.Locale.US,"%02d:%02d",h,m)}else message="กรุณาอนุญาต Alarms & reminders ใน Android Settings"
  },now.get(Calendar.HOUR_OF_DAY),now.get(Calendar.MINUTE),true).show()}
  var audioSession by remember{mutableStateOf(-1)};var beat by remember{mutableStateOf(0f)}
  var order by remember{mutableStateOf<List<String>>(emptyList())};var manualNext by remember{mutableStateOf("")}
@@ -168,6 +175,6 @@ class AutoMusicService:Service(){
  }}}
  if(addOpen)AlertDialog(onDismissRequest={addOpen=false},title={Text("เพิ่มเพลง")},text={Column{TextButton(onClick={addOpen=false;picker.launch(arrayOf("audio/*","video/mp4"))}){Text("ไฟล์เพลง")};TextButton(onClick={addOpen=false;folder.launch(null)}){Text("โฟลเดอร์เพลง")}}},confirmButton={TextButton(onClick={addOpen=false}){Text("ปิด")}})
  if(playlistOpen)AlertDialog(onDismissRequest={playlistOpen=false},title={Text("Playlist")},text={Column(Modifier.verticalScroll(rememberScrollState())){OutlinedTextField(value=playlistName,onValueChange={playlistName=it.take(60)},label={Text("ชื่อ Playlist")},singleLine=true);TextButton(enabled=tracks.isNotEmpty()&&playlistName.isNotBlank(),onClick={val n=playlistName.trim();savedNames=(savedNames+n).distinct().sorted();p.edit().putStringSet("playlist_names",savedNames.toSet()).putString("playlist:"+n,tracks.joinToString("\n")).apply();message="Saved: "+n}){Text("บันทึก")};savedNames.forEach{n->TextButton(onClick={c.stopService(Intent(c,AutoMusicService::class.java));tracks=(p.getString("playlist:"+n,"")?:"").lines().filter{it.isNotBlank()}.distinct();playlistName=n;p.edit().putString("tracks",tracks.joinToString("\n")).apply();playlistOpen=false}){Text("Load · "+n)}}}},confirmButton={TextButton(onClick={playlistOpen=false}){Text("ปิด")}})
- if(timerOpen)AlertDialog(onDismissRequest={timerOpen=false},title={Text("Music Timer")},text={Column{Row{Checkbox(checked=daily,onCheckedChange={daily=it;p.edit().putBoolean("daily",it).apply()});Text("เล่นซ้ำทุกวัน")};TextButton(onClick={timerOpen=false;pickTime("PLAY")}){Text("ตั้งเวลาเล่นเพลง")};TextButton(onClick={timerOpen=false;pickTime("OPEN")}){Text("ตั้งเวลาแจ้งเตือนเปิดแอป")};TextButton(onClick={val a=c.getSystemService(AlarmManager::class.java);listOf("PLAY","OPEN").forEach{a.cancel(musicAlarm(c,it))};p.edit().putBoolean("play_armed",false).putBoolean("open_armed",false).apply();message="ยกเลิกเวลาแล้ว";timerOpen=false}){Text("ยกเลิกเวลา")}}},confirmButton={TextButton(onClick={timerOpen=false}){Text("ปิด")}})
+ if(timerOpen)AlertDialog(onDismissRequest={timerOpen=false},title={Text("Music Timer")},text={Column(Modifier.verticalScroll(rememberScrollState())){Row{Checkbox(checked=up,onCheckedChange={up=it;p.edit().putBoolean("up",it).apply()});Text("M32 Auto Fader Up")};if(up){Box{TextButton(onClick={upMenu=true}){Text(targets.firstOrNull{it.second==upPath}?.first?:"DCA 6")};DropdownMenu(expanded=upMenu,onDismissRequest={upMenu=false}){targets.forEach{(label,path)->DropdownMenuItem(text={Text(label)},onClick={upPath=path;p.edit().putString("up_path",path).apply();upMenu=false})}}};Text("Target: "+upDb.toInt()+" dB");Slider(value=upDb,onValueChange={upDb=it.toInt().toFloat();p.edit().putFloat("up_db",upDb).apply()},valueRange=-60f..0f,steps=59);Text("Fade Up 5 sec · ตั้งเวลาใหม่เพื่อยืนยันค่า")};Row{Checkbox(checked=daily,onCheckedChange={daily=it;p.edit().putBoolean("daily",it).apply()});Text("เล่นซ้ำทุกวัน")};TextButton(onClick={timerOpen=false;pickTime("PLAY")}){Text("ตั้งเวลาเล่นเพลง")};TextButton(onClick={timerOpen=false;pickTime("OPEN")}){Text("ตั้งเวลาแจ้งเตือนเปิดแอป")};TextButton(onClick={val a=c.getSystemService(AlarmManager::class.java);listOf("PLAY","OPEN").forEach{a.cancel(musicAlarm(c,it))};p.edit().putBoolean("play_armed",false).putBoolean("open_armed",false).apply();message="ยกเลิกเวลาแล้ว";timerOpen=false}){Text("ยกเลิกเวลา")}}},confirmButton={TextButton(onClick={timerOpen=false}){Text("ปิด")}})
 
 }
