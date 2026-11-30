@@ -83,6 +83,17 @@ class MainActivity : ComponentActivity() {
    var bandEditor by remember { mutableStateOf(false) }
    var bandDraft by remember { mutableStateOf("") }
    LaunchedEffect(bandSchedule){prefs.edit().putString("band_schedule",bandSchedule).apply()}
+   var overrideDate by remember { mutableStateOf(prefs.getString("override_date","")?:"") }
+   var overrideText by remember { mutableStateOf(prefs.getString("override_text","")?:"") }
+   var overrideEditor by remember { mutableStateOf(false) }
+   var overrideDraft by remember { mutableStateOf("") }
+   var overrideError by remember { mutableStateOf("") }
+   val night=Calendar.getInstance().apply{if(get(Calendar.HOUR_OF_DAY)<12)add(Calendar.DAY_OF_YEAR,-1)}
+   val nightKey=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(night.time)
+   val nightDay=listOf("อา","จ","อ","พ","พฤ","ศ","ส")[night.get(Calendar.DAY_OF_WEEK)-1]
+   val effectiveSchedule=if(overrideDate==nightKey)nightDay+"\n"+overrideText else bandSchedule
+   LaunchedEffect(nightKey){if(overrideDate.isNotEmpty()&&overrideDate!=nightKey){overrideDate="";overrideText="";prefs.edit().remove("override_date").remove("override_text").apply()}}
+
    var clockStyle by remember { mutableIntStateOf(prefs.getInt("clock_style",0)) }
    var fadeSeconds by remember { mutableIntStateOf(prefs.getInt("shortcut_seconds",5)) }
    var shortcutJob by remember { mutableStateOf<Job?>(null) }
@@ -249,6 +260,18 @@ class MainActivity : ComponentActivity() {
     }){Text("Restore")}},dismissButton={TextButton(onClick={restoreData=null}){Text("Cancel")}})}
     if(diagnosticsOpen)AlertDialog(onDismissRequest={diagnosticsOpen=false},title={Text("Diagnostics")},text={Column(Modifier.heightIn(max=260.dp).verticalScroll(rememberScrollState())){Text(diagnosticsText,fontSize=11.sp)}},confirmButton={TextButton(onClick={val clipboard=getSystemService(android.content.ClipboardManager::class.java);clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kai diagnostics",diagnosticsText))}){Text("Copy")}},dismissButton={Row{TextButton(onClick={KaiDiagnostics.clear(this@MainActivity);diagnosticsText="No crash log"}){Text("Clear")};TextButton(onClick={diagnosticsOpen=false}){Text("Done")}}})
     if(resetConfirm) AlertDialog(onDismissRequest={resetConfirm=false},title={Text("คืนค่าเริ่มต้น")},text={Text("ล้างการตั้งค่าแอปเท่านั้น ไม่เปลี่ยนค่า EQ บน M32")},confirmButton={TextButton(onClick={if(armedAt==0L&&!shortcutActive){prefs.edit().clear().putBoolean("setup_done",true).commit();getSharedPreferences("rta_settings",MODE_PRIVATE).edit().clear().commit();recreate()};resetConfirm=false}){Text("รีเซ็ต")}},dismissButton={TextButton(onClick={resetConfirm=false}){Text("ยกเลิก")}})
+    if(overrideEditor) AlertDialog(onDismissRequest={overrideEditor=false},title={Text("Schedule Override · "+nightKey)},text={Column(Modifier.verticalScroll(rememberScrollState())){
+     Text("เฉพาะคืนนี้ ถึงเที่ยงวันถัดไป · ไม่เปลี่ยน Timer")
+     OutlinedTextField(value=overrideDraft,onValueChange={overrideDraft=it;overrideError=""},modifier=Modifier.fillMaxWidth().height(180.dp),label={Text("22.00-23.30 ชื่อวง")})
+     if(overrideError.isNotEmpty())Text(overrideError,color=Color.Red)
+     TextButton(onClick={overrideDate="";overrideText="";prefs.edit().remove("override_date").remove("override_text").commit();overrideEditor=false}){Text("กลับไปใช้ตารางประจำ")}
+    }},confirmButton={TextButton(onClick={
+     val lines=overrideDraft.lines().map{it.trim()}.filter{it.isNotEmpty()}
+     val pattern=Regex("""^([01]?\d|2[0-3])[.:]([0-5]\d)\s*[-–]\s*([01]?\d|2[0-3])[.:]([0-5]\d)\s+.+$""")
+     val slots=bandSlots(nightDay+"\n"+lines.joinToString("\n"),nightDay)
+     if(lines.size>8||lines.any{!pattern.matches(it)}||slots.size!=lines.size||slots.zipWithNext().any{it.first.end>it.second.start})overrideError="ตรวจสอบเวลา รูปแบบ และช่วงเวลาที่ซ้อนกัน (สูงสุด 8 วง)"
+     else{overrideDate=nightKey;overrideText=lines.joinToString("\n");prefs.edit().putString("override_date",overrideDate).putString("override_text",overrideText).commit();overrideEditor=false}
+    }){Text("ใช้เฉพาะคืนนี้")}},dismissButton={TextButton(onClick={overrideEditor=false}){Text("ยกเลิก")}})
     if(bandEditor) AlertDialog(onDismissRequest={bandEditor=false},title={Text("Live Band Schedule")},text={OutlinedTextField(value=bandDraft,onValueChange={bandDraft=it},modifier=Modifier.fillMaxWidth().height(300.dp),label={Text("ตารางวงรายสัปดาห์")})},confirmButton={TextButton(onClick={bandSchedule=bandDraft;bandEditor=false}){Text("บันทึก")}},dismissButton={TextButton(onClick={bandEditor=false}){Text("ยกเลิก")}})
     if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fbFlash,onCheckedChange={fbFlash=it;prefs.edit().putBoolean("fb_flash",it).apply()});Text("FB Flash")}
@@ -261,6 +284,8 @@ class MainActivity : ComponentActivity() {
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=animatedLogo,onCheckedChange={animatedLogo=it});Text("Animated Logo")}
         TextButton(onClick={logoPicker.launch(arrayOf("image/gif"))}){Text(if(logoFile.exists()) "เปลี่ยนไฟล์ GIF โลโก้" else "เลือกไฟล์ GIF โลโก้ (ยังไม่ได้เลือก)")}
         TextButton(onClick={bandDraft=bandSchedule;options=false;bandEditor=true}){Text("แก้ไขตารางวง / Live Band Schedule")}
+        TextButton(onClick={overrideDraft=if(overrideDate==nightKey)overrideText else bandSlots(bandSchedule,nightDay).joinToString("\n"){it.time+" "+it.name};overrideError="";options=false;overrideEditor=true}){Text(if(overrideDate==nightKey)"Schedule Override · ACTIVE" else "Schedule Override · คืนนี้")}
+
         Text("Screen Alert Settings",fontWeight=FontWeight.Bold)
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=alertEnabled,onCheckedChange={alertEnabled=it});Text("เปิดการแจ้งเตือนด้วยแสง")}
         Text("Color Mode")
@@ -346,7 +371,7 @@ class MainActivity : ComponentActivity() {
          val tint=when(clockStyle){0->Color(0xFF70E8FF);1->Color(0xFF36D6BC);2->Color.White;else->Color(0xFFE4F5FF)}
          Box(Modifier.fillMaxWidth().then(if(clockStyle==0) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF0D1522),Color.Black)),RoundedCornerShape(24.dp)).border(1.dp,Color(0xFF26384B),RoundedCornerShape(24.dp)) else Modifier).padding(4.dp),contentAlignment=Alignment.Center) {
           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-          BandSchedulePanel(bandSchedule,clock,false,Modifier.weight(1f))
+          BandSchedulePanel(effectiveSchedule,clock,false,Modifier.weight(1f))
           Box(Modifier.weight(1.4f),contentAlignment=Alignment.Center){
           if(clockStyle==0) BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
            val density=androidx.compose.ui.platform.LocalDensity.current
@@ -360,7 +385,7 @@ class MainActivity : ComponentActivity() {
            }
           } else Text(clock,fontSize=(clockSize*.82f).sp,fontWeight=if(clockStyle==2) FontWeight.Light else FontWeight.Black,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,color=tint,maxLines=1,softWrap=false)
           }
-          BandSchedulePanel(bandSchedule,clock,true,Modifier.weight(1f))
+          BandSchedulePanel(effectiveSchedule,clock,true,Modifier.weight(1f))
           }
          }
 
