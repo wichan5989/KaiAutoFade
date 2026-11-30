@@ -10,6 +10,15 @@ import android.os.IBinder
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -49,8 +58,16 @@ class AutoMusicService:Service(){
  private var tracks=emptyList<String>()
  private var index=0
  private var loop=0
+ private var failed=0
+ private val handler=android.os.Handler(android.os.Looper.getMainLooper())
+ private val tick=object:Runnable{override fun run(){val a=player;runCatching{musicPrefs(this@AutoMusicService).edit().putInt("position",a?.currentPosition?:0).putInt("duration",a?.duration?:0).apply()};handler.postDelayed(this,500)}}
  override fun onBind(i:Intent?):IBinder?=null
  override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int{
+  if(i?.action=="PAUSE"){runCatching{player?.pause()};state(false);return START_NOT_STICKY}
+  if(i?.action=="RESUME"&&player!=null){runCatching{player?.start();state(true)};return START_NOT_STICKY}
+  if(i?.action=="NEXT"&&player!=null){next();return START_NOT_STICKY}
+  if(i?.action=="PREV"&&player!=null){index=(index-1).coerceAtLeast(0);play();return START_NOT_STICKY}
+  if(i?.action=="SEEK"&&player!=null){runCatching{player?.seekTo(i.getIntExtra("ms",0))};return START_NOT_STICKY}
   if(i?.action=="STOP"){stopSelf();return START_NOT_STICKY}
   val nm=getSystemService(NotificationManager::class.java)
   nm.createNotificationChannel(NotificationChannel("auto_music","Auto Music",NotificationManager.IMPORTANCE_LOW))
@@ -58,20 +75,23 @@ class AutoMusicService:Service(){
   startForeground(84,Notification.Builder(this,"auto_music").setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Kai Soundgood · Auto Music").addAction(Notification.Action.Builder(null,"Stop",stop).build()).build())
   val p=musicPrefs(this)
   tracks=(p.getString("tracks","")?:"").lines().filter{it.isNotBlank()}.let{if(p.getBoolean("shuffle",false))it.shuffled() else it}
-  loop=p.getInt("loop",0);index=0
+  loop=p.getInt("loop",0);index=if(i?.action=="SELECT")tracks.indexOf(i.getStringExtra("uri")).coerceAtLeast(0) else 0
+  failed=0;handler.removeCallbacks(tick);handler.post(tick)
   session?.release()
   session=MediaSession(this,"KaiAutoMusic").apply{setCallback(object:MediaSession.Callback(){override fun onPause(){player?.pause();state(false)};override fun onPlay(){player?.start();state(true)};override fun onStop(){stopSelf()};override fun onSkipToNext(){next()}});isActive=true}
   play()
   return START_NOT_STICKY
  }
- private fun state(playing:Boolean){session?.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT).setState(if(playing)PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,0,if(playing)1f else 0f).build())}
- private fun next(){index++;if(index>=tracks.size){if(loop==2)index=0 else{stopSelf();return}};play()}
+ private fun state(playing:Boolean){musicPrefs(this).edit().putBoolean("playing",playing).apply();session?.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT).setState(if(playing)PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,0,if(playing)1f else 0f).build())}
+ private fun next(){if(musicPrefs(this).getBoolean("stop_after",false)){musicPrefs(this).edit().putBoolean("stop_after",false).apply();stopSelf();return};index++;if(index>=tracks.size){if(loop==2)index=0 else{stopSelf();return}};play()}
  private fun play(){
   player?.release();player=null
   if(tracks.isEmpty()){stopSelf();return}
-  try{player=MediaPlayer().apply{setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());setDataSource(this@AutoMusicService,Uri.parse(tracks[index]));isLooping=loop==1;setOnCompletionListener{next()};setOnErrorListener{_,_,_->stopSelf();true};setOnPreparedListener{it.start();state(true)};prepareAsync()}}catch(e:Exception){stopSelf()}
+  musicPrefs(this).edit().putString("current",tracks[index]).putString("next",tracks.getOrNull(index+1)?:if(loop==2)tracks.first() else "").apply()
+  try{player=MediaPlayer().apply{setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());setDataSource(this@AutoMusicService,Uri.parse(tracks[index]));isLooping=false;setOnCompletionListener{if(loop==1&&!musicPrefs(this@AutoMusicService).getBoolean("stop_after",false))play() else next()};setOnErrorListener{_,_,_->skipBad();true};setOnPreparedListener{failed=0;it.start();state(true)};prepareAsync()}}catch(e:Exception){skipBad()}
  }
- override fun onDestroy(){player?.release();session?.release();super.onDestroy()}
+ private fun skipBad(){failed++;if(failed>=tracks.size){stopSelf();return};index=(index+1)%tracks.size;handler.post{play()}}
+ override fun onDestroy(){handler.removeCallbacksAndMessages(null);state(false);player?.release();session?.release();super.onDestroy()}
 }
 @Composable internal fun AutoMusicDialog(c:Context,onClose:()->Unit){
  val p=remember{musicPrefs(c)}
@@ -103,7 +123,22 @@ class AutoMusicService:Service(){
  fun pickTime(kind:String){val now=Calendar.getInstance();TimePickerDialog(c,{_,h,m->
   if(kind=="PLAY"&&tracks.isEmpty()){message="เลือกเพลงก่อน"}else if(scheduleMusic(c,kind,h,m)){p.edit().putBoolean(if(kind=="PLAY")"play_armed" else "open_armed",true).putInt(if(kind=="PLAY")"play_hour" else "open_hour",h).putInt(if(kind=="PLAY")"play_minute" else "open_minute",m).apply();message=kind+" "+String.format(java.util.Locale.US,"%02d:%02d",h,m)}else message="กรุณาอนุญาต Alarms & reminders ใน Android Settings"
  },now.get(Calendar.HOUR_OF_DAY),now.get(Calendar.MINUTE),true).show()}
- AlertDialog(onDismissRequest=onClose,title={Text("Auto Music")},text={Column(Modifier.verticalScroll(rememberScrollState())){
+ var current by remember{mutableStateOf("")};var next by remember{mutableStateOf("")};var playing by remember{mutableStateOf(false)};var pos by remember{mutableStateOf(0)};var dur by remember{mutableStateOf(0)};var stopAfter by remember{mutableStateOf(p.getBoolean("stop_after",false))}
+ LaunchedEffect(Unit){while(true){current=p.getString("current","")?:"";next=p.getString("next","")?:"";playing=p.getBoolean("playing",false);pos=p.getInt("position",0);dur=p.getInt("duration",0);stopAfter=p.getBoolean("stop_after",false);delay(500)}}
+ fun send(action:String,uri:String?=null){val i=Intent(c,AutoMusicService::class.java).setAction(action);if(uri!=null)i.putExtra("uri",uri);if(action=="PLAY"||action=="SELECT")c.startForegroundService(i) else c.startService(i)}
+ fun name(u:String):String=runCatching{c.contentResolver.query(Uri.parse(u),arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}}.getOrNull()?:Uri.parse(u).lastPathSegment.orEmpty()
+ val names=remember(tracks){tracks.associateWith{ name(it) }}
+ Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)){Surface(Modifier.fillMaxSize()){Column(Modifier.padding(8.dp)){
+ Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("KAI SOUNDGOOD · OFFLINE MUSIC");TextButton(onClick=onClose){Text("HOME")}}
+ Row(Modifier.weight(1f)){Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
+ Text(if(playing)"● NOW PLAYING" else "STANDBY",color=if(playing)Color(0xFF36D6BC)else Color.Gray,fontSize=22.sp)
+ Text(names[current]?:name(current),fontSize=18.sp,maxLines=2)
+ Text("ถัดไป: "+(names[next]?:name(next)),maxLines=1)
+ Slider(value=pos.toFloat().coerceIn(0f,dur.coerceAtLeast(1).toFloat()),onValueChange={pos=it.toInt()},onValueChangeFinished={if(dur>0)c.startService(Intent(c,AutoMusicService::class.java).setAction("SEEK").putExtra("ms",pos))},valueRange=0f..dur.coerceAtLeast(1).toFloat())
+ Text(String.format(java.util.Locale.US,"%02d:%02d / %02d:%02d",pos/60000,pos/1000%60,dur/60000,dur/1000%60))
+ Row{TextButton(onClick={send("PREV")}){Text("PREV")};TextButton(onClick={send(if(playing)"PAUSE" else if(current.isNotEmpty())"RESUME" else "PLAY")}){Text(if(playing)"PAUSE" else "PLAY")};TextButton(onClick={send("NEXT")}){Text("NEXT")}}
+ Row{Checkbox(checked=stopAfter,onCheckedChange={stopAfter=it;p.edit().putBoolean("stop_after",it).apply()});Text("หยุดเมื่อเพลงนี้จบ")}
+
   TextButton(onClick={picker.launch(arrayOf("audio/*","video/mp4"))}){Text("เลือกไฟล์เพลง · ${tracks.size}")}
   TextButton(onClick={folder.launch(null)}){Text("เลือกโฟลเดอร์เพลง")}
   OutlinedTextField(value=playlistName,onValueChange={playlistName=it.take(60)},label={Text("Playlist name")},singleLine=true)
@@ -117,5 +152,8 @@ class AutoMusicService:Service(){
   TextButton(onClick={pickTime("OPEN")}){Text("ตั้งเวลาแจ้งเตือนเปิดแอป")}
   TextButton(onClick={val a=c.getSystemService(AlarmManager::class.java);listOf("PLAY","OPEN").forEach{a.cancel(musicAlarm(c,it))};p.edit().putBoolean("play_armed",false).putBoolean("open_armed",false).apply();message="ยกเลิกเวลาแล้ว"}){Text("ยกเลิกเวลา")}
   Text(message)
- }},confirmButton={TextButton(onClick=onClose){Text("Close")}})
+ }
+ Column(Modifier.weight(1f).padding(4.dp)){Text("PLAYLIST · "+tracks.size+" เพลง");LazyColumn(Modifier.weight(1f)){itemsIndexed(tracks){idx,u->Row(Modifier.fillMaxWidth().background(if(u==current)Color(0xFF176B68) else if(u==next)Color(0xFF34465A) else Color.Transparent)){Text((if(u==current)"▶ " else if(u==next)"ถัดไป · " else "${idx+1}. ")+(names[u]?:u),Modifier.weight(1f).padding(8.dp),maxLines=1);TextButton(onClick={send("SELECT",u)}){Text("▶")}}}}}
+ }
+ }}}
 }
