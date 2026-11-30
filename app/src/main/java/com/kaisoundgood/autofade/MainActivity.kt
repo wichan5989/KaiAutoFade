@@ -1478,7 +1478,7 @@ private fun DrawScope.drawFbMarkers(scores:List<Float>,levels:List<Float>,floor:
  }
 }
 
-private const val PREVIOUS_DEFAULT_BANDS = """อา
+internal const val PREVIOUS_DEFAULT_BANDS = """อา
 22.30-00.00 2017
 00.30-02.00 All My Eye
 02.30-04.00 Volume 9
@@ -1513,7 +1513,7 @@ private const val PREVIOUS_DEFAULT_BANDS = """อา
 22.30-00.00 Impirate
 00.30-02.00 Nine
 02.30-04.00 Eazypass"""
-private const val DEFAULT_BANDS = """อา
+internal const val DEFAULT_BANDS = """อา
 22.00-23.30 Give
 00.30-02.00 All My Eye
 02.30-04.00 Volume 9
@@ -1547,8 +1547,8 @@ private const val DEFAULT_BANDS = """อา
 22.30-00.00 Impirate
 00.30-02.00 Nine
 02.30-04.00 Eazypass"""
-private data class BandSlot(val time:String,val name:String,val start:Int,val end:Int)
-private fun bandSlots(raw:String,day:String):List<BandSlot>{
+internal data class BandSlot(val time:String,val name:String,val start:Int,val end:Int)
+internal fun bandSlots(raw:String,day:String):List<BandSlot>{
  var section=""
  val result=mutableListOf<BandSlot>()
  val pattern=Regex("""^(\d{1,2})[.:](\d{2})\s*[-–]\s*(\d{1,2})[.:](\d{2})\s+(.+)$""")
