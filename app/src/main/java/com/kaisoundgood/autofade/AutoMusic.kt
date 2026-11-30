@@ -78,6 +78,7 @@ class AutoMusicService:Service(){
   val p=musicPrefs(this)
   tracks=(p.getString("tracks","")?:"").lines().filter{it.isNotBlank()}.let{if(p.getBoolean("shuffle",false))it.shuffled() else it}
   loop=p.getInt("loop",0);index=if(i?.action=="SELECT")tracks.indexOf(i.getStringExtra("uri")).coerceAtLeast(0) else 0
+  p.edit().remove("manual_next").putString("play_order",tracks.joinToString("\n")).apply()
   failed=0;handler.removeCallbacks(tick);handler.post(tick)
   session?.release()
   session=MediaSession(this,"KaiAutoMusic").apply{setCallback(object:MediaSession.Callback(){override fun onPause(){runCatching{player?.pause();state(false)}};override fun onPlay(){runCatching{player?.start();state(true)}};override fun onStop(){stopSelf()};override fun onSkipToNext(){next()}});isActive=true}
@@ -85,15 +86,15 @@ class AutoMusicService:Service(){
   return START_NOT_STICKY
  }
  private fun state(playing:Boolean){musicPrefs(this).edit().putBoolean("playing",playing).apply();session?.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT).setState(if(playing)PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,0,if(playing)1f else 0f).build())}
- private fun next(){val active=tracks.getOrNull(index);if(!musicPrefs(this).getBoolean("shuffle",false)){val updated=(musicPrefs(this).getString("tracks","")?:"").lines().filter{it.isNotBlank()};if(active in updated){tracks=updated;index=tracks.indexOf(active)}};loop=musicPrefs(this).getInt("loop",0);if(musicPrefs(this).getBoolean("stop_after",false)){musicPrefs(this).edit().putBoolean("stop_after",false).apply();stopSelf();return};index++;if(index>=tracks.size){if(loop==2)index=0 else{stopSelf();return}};play()}
+ private fun next(){val active=tracks.getOrNull(index);if(!musicPrefs(this).getBoolean("shuffle",false)){val updated=(musicPrefs(this).getString("tracks","")?:"").lines().filter{it.isNotBlank()};if(active in updated){tracks=updated;index=tracks.indexOf(active)}};loop=musicPrefs(this).getInt("loop",0);if(musicPrefs(this).getBoolean("stop_after",false)){musicPrefs(this).edit().putBoolean("stop_after",false).apply();stopSelf();return};val manual=musicPrefs(this).getString("manual_next","");musicPrefs(this).edit().remove("manual_next").apply();val chosen=tracks.indexOf(manual);if(chosen>=0&&chosen!=index){index=chosen;play();return};index++;if(index>=tracks.size){if(loop==2)index=0 else{stopSelf();return}};play()}
  private fun play(){
   player?.release();player=null
   if(tracks.isEmpty()){stopSelf();return}
-  musicPrefs(this).edit().putString("current",tracks[index]).putString("next",tracks.getOrNull(index+1)?:if(loop==2)tracks.first() else "").apply()
-  try{player=MediaPlayer().apply{setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());setDataSource(this@AutoMusicService,Uri.parse(tracks[index]));isLooping=false;setOnCompletionListener{loop=musicPrefs(this@AutoMusicService).getInt("loop",0);if(loop==1&&!musicPrefs(this@AutoMusicService).getBoolean("stop_after",false))play() else next()};setOnErrorListener{_,_,_->skipBad();true};setOnPreparedListener{failed=0;it.start();state(true)};prepareAsync()}}catch(e:Exception){skipBad()}
+  musicPrefs(this).edit().putString("current",tracks[index]).putString("next",if(loop==1)tracks[index] else tracks.getOrNull(index+1)?:if(loop==2)tracks.first() else "").putString("play_order",tracks.joinToString("\n")).apply()
+  try{player=MediaPlayer().apply{setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());setDataSource(this@AutoMusicService,Uri.parse(tracks[index]));isLooping=false;setOnCompletionListener{loop=musicPrefs(this@AutoMusicService).getInt("loop",0);if(loop==1&&musicPrefs(this@AutoMusicService).getString("manual_next","").isNullOrEmpty()&&!musicPrefs(this@AutoMusicService).getBoolean("stop_after",false))play() else next()};setOnErrorListener{_,_,_->skipBad();true};setOnPreparedListener{failed=0;it.start();state(true)};prepareAsync()}}catch(e:Exception){skipBad()}
  }
  private fun skipBad(){failed++;if(failed>=tracks.size){stopSelf();return};index=(index+1)%tracks.size;handler.post{play()}}
- override fun onDestroy(){handler.removeCallbacksAndMessages(null);state(false);musicPrefs(this).edit().remove("current").remove("next").putInt("position",0).putInt("duration",0).apply();player?.release();session?.release();super.onDestroy()}
+ override fun onDestroy(){handler.removeCallbacksAndMessages(null);state(false);musicPrefs(this).edit().remove("current").remove("next").remove("manual_next").remove("play_order").putInt("position",0).putInt("duration",0).apply();player?.release();session?.release();super.onDestroy()}
 }
 @Composable internal fun AutoMusicDialog(c:Context,onClose:()->Unit){
  val p=remember{musicPrefs(c)}
@@ -125,8 +126,9 @@ class AutoMusicService:Service(){
  fun pickTime(kind:String){val now=Calendar.getInstance();TimePickerDialog(c,{_,h,m->
   if(kind=="PLAY"&&tracks.isEmpty()){message="เลือกเพลงก่อน"}else if(scheduleMusic(c,kind,h,m)){p.edit().putBoolean(if(kind=="PLAY")"play_armed" else "open_armed",true).putInt(if(kind=="PLAY")"play_hour" else "open_hour",h).putInt(if(kind=="PLAY")"play_minute" else "open_minute",m).apply();message=kind+" "+String.format(java.util.Locale.US,"%02d:%02d",h,m)}else message="กรุณาอนุญาต Alarms & reminders ใน Android Settings"
  },now.get(Calendar.HOUR_OF_DAY),now.get(Calendar.MINUTE),true).show()}
+ var order by remember{mutableStateOf<List<String>>(emptyList())};var manualNext by remember{mutableStateOf("")}
  var current by remember{mutableStateOf("")};var next by remember{mutableStateOf("")};var playing by remember{mutableStateOf(false)};var pos by remember{mutableStateOf(0)};var dur by remember{mutableStateOf(0)};var stopAfter by remember{mutableStateOf(p.getBoolean("stop_after",false))}
- LaunchedEffect(Unit){while(true){current=p.getString("current","")?:"";next=p.getString("next","")?:"";playing=p.getBoolean("playing",false);pos=p.getInt("position",0);dur=p.getInt("duration",0);stopAfter=p.getBoolean("stop_after",false);delay(500)}}
+ LaunchedEffect(Unit){while(true){order=(p.getString("play_order","")?:"").lines().filter{it.isNotBlank()};manualNext=p.getString("manual_next","")?:"";current=p.getString("current","")?:"";next=p.getString("next","")?:"";playing=p.getBoolean("playing",false);pos=p.getInt("position",0);dur=p.getInt("duration",0);stopAfter=p.getBoolean("stop_after",false);delay(500)}}
  fun send(action:String,uri:String?=null){val i=Intent(c,AutoMusicService::class.java).setAction(action);if(uri!=null)i.putExtra("uri",uri);if(action=="PLAY"||action=="SELECT")c.startForegroundService(i) else c.startService(i)}
  fun name(u:String):String=runCatching{c.contentResolver.query(Uri.parse(u),arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}}.getOrNull()?:Uri.parse(u).lastPathSegment.orEmpty()
  var names by remember{mutableStateOf<Map<String,String>>(emptyMap())}
@@ -136,7 +138,7 @@ class AutoMusicService:Service(){
  Row(Modifier.weight(1f)){Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
  Text(if(playing)"● NOW PLAYING" else "STANDBY",color=if(playing)Color(0xFF36D6BC)else Color.Gray,fontSize=22.sp)
  Text(names[current]?:current.substringAfterLast("/"),fontSize=18.sp,maxLines=2)
- Text("ถัดไป: "+(names[next]?:next.substringAfterLast("/")),maxLines=1)
+ Text("ถัดไป: "+(names[manualNext.ifBlank{next}]?:manualNext.ifBlank{next}.substringAfterLast("/")),maxLines=1)
  Slider(value=pos.toFloat().coerceIn(0f,dur.coerceAtLeast(1).toFloat()),onValueChange={pos=it.toInt()},onValueChangeFinished={if(dur>0)c.startService(Intent(c,AutoMusicService::class.java).setAction("SEEK").putExtra("ms",pos))},valueRange=0f..dur.coerceAtLeast(1).toFloat())
  Text(String.format(java.util.Locale.US,"%02d:%02d / %02d:%02d",pos/60000,pos/1000%60,dur/60000,dur/1000%60))
  Row{TextButton(onClick={send("PREV")}){Text("PREV")};TextButton(onClick={send(if(playing)"PAUSE" else if(current.isNotEmpty())"RESUME" else "PLAY")}){Text(if(playing)"PAUSE" else "PLAY")};TextButton(onClick={send("NEXT")}){Text("NEXT")}}
@@ -156,7 +158,7 @@ class AutoMusicService:Service(){
   TextButton(onClick={val a=c.getSystemService(AlarmManager::class.java);listOf("PLAY","OPEN").forEach{a.cancel(musicAlarm(c,it))};p.edit().putBoolean("play_armed",false).putBoolean("open_armed",false).apply();message="ยกเลิกเวลาแล้ว"}){Text("ยกเลิกเวลา")}
   Text(message)
  }
- Column(Modifier.weight(1f).padding(4.dp)){Text("PLAYLIST · "+tracks.size+" เพลง");LazyColumn(Modifier.weight(1f)){itemsIndexed(tracks){idx,u->Row(Modifier.fillMaxWidth().background(if(u==current)Color(0xFF176B68) else if(u==next)Color(0xFF34465A) else Color.Transparent)){Text((if(u==current)"▶ " else if(u==next)"ถัดไป · " else "${idx+1}. ")+(names[u]?:u),Modifier.weight(1f).padding(8.dp),maxLines=1);TextButton(enabled=idx>0&&!shuffle,onClick={val list=tracks.toMutableList();java.util.Collections.swap(list,idx,idx-1);tracks=list;p.edit().putString("tracks",tracks.joinToString("\n")).apply()}){Text("↑")};TextButton(enabled=idx<tracks.lastIndex&&!shuffle,onClick={val list=tracks.toMutableList();java.util.Collections.swap(list,idx,idx+1);tracks=list;p.edit().putString("tracks",tracks.joinToString("\n")).apply()}){Text("↓")};TextButton(onClick={send("SELECT",u)}){Text("▶")}}}}}
+ Column(Modifier.weight(1f).padding(4.dp)){Text("PLAYLIST · "+tracks.size+" เพลง");LazyColumn(Modifier.weight(1f)){itemsIndexed(if(shuffle&&order.isNotEmpty())order else tracks){idx,u->Row(Modifier.fillMaxWidth().background(if(u==current)Color(0xFF176B68) else if(u==manualNext.ifBlank{next})Color(0xFF34465A) else Color.Transparent)){Text((if(u==current)"▶ " else if(u==manualNext.ifBlank{next})"ถัดไป · " else "${idx+1}. ")+(names[u]?:u),Modifier.weight(1f).padding(8.dp),maxLines=1);TextButton(enabled=idx>0&&!shuffle,onClick={val list=tracks.toMutableList();java.util.Collections.swap(list,idx,idx-1);tracks=list;p.edit().putString("tracks",tracks.joinToString("\n")).apply()}){Text("↑")};TextButton(enabled=idx<tracks.lastIndex&&!shuffle,onClick={val list=tracks.toMutableList();java.util.Collections.swap(list,idx,idx+1);tracks=list;p.edit().putString("tracks",tracks.joinToString("\n")).apply()}){Text("↓")};TextButton(enabled=current.isNotBlank()&&u!=current&&u in (if(order.isNotEmpty())order else tracks),onClick={manualNext=if(manualNext==u)"" else u;p.edit().putString("manual_next",manualNext).apply()}){Text(if(manualNext==u)"✓" else "NEXT")};TextButton(onClick={send("SELECT",u)}){Text("▶")}}}}}
  }
  }}}
 }
