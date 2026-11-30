@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
    LaunchedEffect(alertEnabled,alertWidth,alertSpeed,alertBrightness,alertStyle,alertPosition){prefs.edit().putBoolean("alert_enabled",alertEnabled).putFloat("alert_width",alertWidth).putFloat("alert_speed",alertSpeed).putFloat("alert_brightness",alertBrightness).putInt("alert_style",alertStyle).putInt("alert_position",alertPosition).apply()}
    var playingFlash by remember { mutableStateOf(prefs.getBoolean("playing_flash",true)) }
    var options by remember { mutableStateOf(false) }
+   var reportOpen by remember { mutableStateOf(false) }
    var rtaPage by remember { mutableStateOf(prefs.getBoolean("rta_page",false)) }
    LaunchedEffect(rtaPage,playingFlash){prefs.edit().putBoolean("rta_page",rtaPage).putBoolean("playing_flash",playingFlash).apply()}
    var standby by remember { mutableStateOf(false) }
@@ -260,6 +261,7 @@ class MainActivity : ComponentActivity() {
     }){Text("Restore")}},dismissButton={TextButton(onClick={restoreData=null}){Text("Cancel")}})}
     if(diagnosticsOpen)AlertDialog(onDismissRequest={diagnosticsOpen=false},title={Text("Diagnostics")},text={Column(Modifier.heightIn(max=260.dp).verticalScroll(rememberScrollState())){Text(diagnosticsText,fontSize=11.sp)}},confirmButton={TextButton(onClick={val clipboard=getSystemService(android.content.ClipboardManager::class.java);clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kai diagnostics",diagnosticsText))}){Text("Copy")}},dismissButton={Row{TextButton(onClick={KaiDiagnostics.clear(this@MainActivity);diagnosticsText="No crash log"}){Text("Clear")};TextButton(onClick={diagnosticsOpen=false}){Text("Done")}}})
     if(resetConfirm) AlertDialog(onDismissRequest={resetConfirm=false},title={Text("คืนค่าเริ่มต้น")},text={Text("ล้างการตั้งค่าแอปเท่านั้น ไม่เปลี่ยนค่า EQ บน M32")},confirmButton={TextButton(onClick={if(armedAt==0L&&!shortcutActive){prefs.edit().clear().putBoolean("setup_done",true).commit();getSharedPreferences("rta_settings",MODE_PRIVATE).edit().clear().commit();recreate()};resetConfirm=false}){Text("รีเซ็ต")}},dismissButton={TextButton(onClick={resetConfirm=false}){Text("ยกเลิก")}})
+    if(reportOpen) DailyReportDialog(this@MainActivity){reportOpen=false}
     if(overrideEditor) AlertDialog(onDismissRequest={overrideEditor=false},title={Text("Schedule Override · "+nightKey)},text={Column(Modifier.verticalScroll(rememberScrollState())){
      Text("เฉพาะคืนนี้ ถึงเที่ยงวันถัดไป · ไม่เปลี่ยน Timer")
      OutlinedTextField(value=overrideDraft,onValueChange={overrideDraft=it;overrideError=""},modifier=Modifier.fillMaxWidth().height(180.dp),label={Text("22.00-23.30 ชื่อวง")})
@@ -283,6 +285,7 @@ class MainActivity : ComponentActivity() {
         TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={resetConfirm=true}){Text("คืนค่าเริ่มต้นของแอป",color=Color(0xFFFFBB64))}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=animatedLogo,onCheckedChange={animatedLogo=it});Text("Animated Logo")}
         TextButton(onClick={logoPicker.launch(arrayOf("image/gif"))}){Text(if(logoFile.exists()) "เปลี่ยนไฟล์ GIF โลโก้" else "เลือกไฟล์ GIF โลโก้ (ยังไม่ได้เลือก)")}
+        TextButton(onClick={options=false;reportOpen=true}){Text("Daily Report")}
         TextButton(onClick={bandDraft=bandSchedule;options=false;bandEditor=true}){Text("แก้ไขตารางวง / Live Band Schedule")}
         TextButton(onClick={overrideDraft=if(overrideDate==nightKey)overrideText else bandSlots(bandSchedule,nightDay).joinToString("\n"){it.time+" "+it.name};overrideError="";options=false;overrideEditor=true}){Text(if(overrideDate==nightKey)"Schedule Override · ACTIVE" else "Schedule Override · คืนนี้")}
 
@@ -859,7 +862,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  LaunchedEffect(fbStrength,fbEnabled){
   val red=if(fbEnabled)fbStrength.indices.filter{fbStrength[it]>=.85f}.toSet() else emptySet()
   val fresh=red-previousRed
-  if(fresh.isNotEmpty())fbCounts=fbCounts.mapIndexed{i,n->if(i in fresh)n+1 else n}
+  if(fresh.isNotEmpty()){fbCounts=fbCounts.mapIndexed{i,n->if(i in fresh)n+1 else n};KaiDailyReport.add(context,"FB",fresh.sorted().joinToString(", "){bandHz[it].toString()+" Hz"})}
   previousRed=red
  }
 
@@ -1704,4 +1707,31 @@ private object KaiDiagnostics {
    Text("Main / Bus / DCA labels pending hardware validation",fontSize=11.sp)
   }
  },confirmButton={TextButton(onClick=onClose){Text("Close")}})
+}
+
+internal object KaiDailyReport {
+ @Synchronized fun add(context:android.content.Context,kind:String,detail:String){
+  runCatching{
+   val p=context.getSharedPreferences("daily_report",0)
+   val day=dayKey()
+   val old=if(p.getString("day","")==day)p.getString("events","")?:"" else ""
+   val time=java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.US).format(java.util.Date())
+   val line="$time | $kind | "+detail.replace('\n',' ').replace('\r',' ').take(400)
+   p.edit().putString("day",day).putString("events",(old.lines().filter{it.isNotBlank()}+line).takeLast(300).joinToString("\n")).apply()
+  }
+ }
+ private fun dayKey():String{val c=java.util.Calendar.getInstance();if(c.get(java.util.Calendar.HOUR_OF_DAY)<12)c.add(java.util.Calendar.DAY_OF_YEAR,-1);return java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US).format(c.time)}
+ @Synchronized fun read(context:android.content.Context):String{val p=context.getSharedPreferences("daily_report",0);return if(p.getString("day","")==dayKey())p.getString("events","")?:"" else ""}
+}
+@Composable private fun DailyReportDialog(context:android.content.Context,onClose:()->Unit){
+ var report by remember{mutableStateOf(KaiDailyReport.read(context))}
+ LaunchedEffect(Unit){while(isActive){report=KaiDailyReport.read(context);delay(1000)}}
+ AlertDialog(onDismissRequest=onClose,title={Text("Daily Report · 12:00–12:00")},text={
+  Column(Modifier.verticalScroll(rememberScrollState())){
+   val rows=report.lines().filter{it.isNotBlank()}
+   Text("Events: ${rows.size} · FB: ${rows.count{it.contains(" | FB | ")}}")
+   if(rows.isEmpty())Text("No events this workday")
+   rows.asReversed().forEach{Text(it,fontSize=12.sp);HorizontalDivider()}
+  }
+ },confirmButton={TextButton(onClick=onClose){Text("Close")}},dismissButton={TextButton(enabled=report.isNotBlank(),onClick={val clip=context.getSystemService(android.content.ClipboardManager::class.java);clip.setPrimaryClip(android.content.ClipData.newPlainText("Kai Daily Report",report))}){Text("Copy")}})
 }
