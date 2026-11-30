@@ -57,6 +57,12 @@ class AutoMusicReceiver:BroadcastReceiver(){
  }
 }
 class AutoMusicService:Service(){
+ companion object {
+  @Volatile internal var active:AutoMusicService?=null
+  internal fun pauseForFade():Boolean {val service=active?:return true;return service.pauseSafely()}
+ }
+ private var fadePaused=false
+ private fun pauseSafely():Boolean {fadePaused=true;return runCatching{val p=player;if(p!=null&&p.isPlaying)p.pause();state(false);p?.isPlaying!=true}.getOrDefault(false)}
  private var player:MediaPlayer?=null
  private var session:MediaSession?=null
  private var tracks=emptyList<String>()
@@ -69,11 +75,12 @@ class AutoMusicService:Service(){
  override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int{
   if(i?.action in listOf("PAUSE","NEXT","PREV","SEEK")&&player==null){stopSelf();return START_NOT_STICKY}
   if(i?.action=="PAUSE"){runCatching{player?.pause()};state(false);return START_NOT_STICKY}
-  if(i?.action=="RESUME"&&player!=null){runCatching{player?.start();state(true)};return START_NOT_STICKY}
+  if(i?.action=="RESUME"&&player!=null){fadePaused=false;runCatching{player?.start();state(true)};return START_NOT_STICKY}
   if(i?.action=="NEXT"&&player!=null){next();return START_NOT_STICKY}
   if(i?.action=="PREV"&&player!=null){index=(index-1).coerceAtLeast(0);play();return START_NOT_STICKY}
   if(i?.action=="SEEK"&&player!=null){runCatching{player?.seekTo(i.getIntExtra("ms",0))};return START_NOT_STICKY}
   if(i?.action=="STOP"){stopSelf();return START_NOT_STICKY}
+  active=this;fadePaused=false
   val nm=getSystemService(NotificationManager::class.java)
   nm.createNotificationChannel(NotificationChannel("auto_music","Auto Music",NotificationManager.IMPORTANCE_LOW))
   val stop=PendingIntent.getService(this,84,Intent(this,AutoMusicService::class.java).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -84,20 +91,20 @@ class AutoMusicService:Service(){
   p.edit().remove("manual_next").putString("play_order",tracks.joinToString("\n")).apply()
   failed=0;handler.removeCallbacks(tick);handler.post(tick)
   session?.release()
-  session=MediaSession(this,"KaiAutoMusic").apply{setCallback(object:MediaSession.Callback(){override fun onPause(){runCatching{player?.pause();state(false)}};override fun onPlay(){runCatching{player?.start();state(true)}};override fun onStop(){stopSelf()};override fun onSkipToNext(){next()}});isActive=true}
+  session=MediaSession(this,"KaiAutoMusic").apply{setCallback(object:MediaSession.Callback(){override fun onPause(){runCatching{player?.pause();state(false)}};override fun onPlay(){if(!fadePaused)runCatching{player?.start();state(true)}};override fun onStop(){stopSelf()};override fun onSkipToNext(){next()}});isActive=true}
   play()
   return START_NOT_STICKY
  }
  private fun state(playing:Boolean){musicPrefs(this).edit().putBoolean("playing",playing).apply();session?.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT).setState(if(playing)PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,0,if(playing)1f else 0f).build())}
- private fun next(){val active=tracks.getOrNull(index);if(!musicPrefs(this).getBoolean("shuffle",false)){val updated=(musicPrefs(this).getString("tracks","")?:"").lines().filter{it.isNotBlank()};if(active in updated){tracks=updated;index=tracks.indexOf(active)}};loop=musicPrefs(this).getInt("loop",0);if(musicPrefs(this).getBoolean("stop_after",false)){musicPrefs(this).edit().putBoolean("stop_after",false).apply();stopSelf();return};val manual=musicPrefs(this).getString("manual_next","");musicPrefs(this).edit().remove("manual_next").apply();val chosen=tracks.indexOf(manual);if(chosen>=0&&chosen!=index){index=chosen;play();return};index++;if(index>=tracks.size){if(loop==2)index=0 else{stopSelf();return}};play()}
+ private fun next(){if(fadePaused)return;val active=tracks.getOrNull(index);if(!musicPrefs(this).getBoolean("shuffle",false)){val updated=(musicPrefs(this).getString("tracks","")?:"").lines().filter{it.isNotBlank()};if(active in updated){tracks=updated;index=tracks.indexOf(active)}};loop=musicPrefs(this).getInt("loop",0);if(musicPrefs(this).getBoolean("stop_after",false)){musicPrefs(this).edit().putBoolean("stop_after",false).apply();stopSelf();return};val manual=musicPrefs(this).getString("manual_next","");musicPrefs(this).edit().remove("manual_next").apply();val chosen=tracks.indexOf(manual);if(chosen>=0&&chosen!=index){index=chosen;play();return};index++;if(index>=tracks.size){if(loop==2)index=0 else{stopSelf();return}};play()}
  private fun play(){
   player?.release();player=null
   if(tracks.isEmpty()){stopSelf();return}
   musicPrefs(this).edit().putString("current",tracks[index]).putString("next",if(loop==1)tracks[index] else tracks.getOrNull(index+1)?:if(loop==2)tracks.first() else "").putString("play_order",tracks.joinToString("\n")).apply()
-  try{player=MediaPlayer().apply{setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());setDataSource(this@AutoMusicService,Uri.parse(tracks[index]));isLooping=false;setOnCompletionListener{loop=musicPrefs(this@AutoMusicService).getInt("loop",0);if(loop==1&&musicPrefs(this@AutoMusicService).getString("manual_next","").isNullOrEmpty()&&!musicPrefs(this@AutoMusicService).getBoolean("stop_after",false))play() else next()};setOnErrorListener{_,_,_->skipBad();true};setOnPreparedListener{failed=0;musicPrefs(this@AutoMusicService).edit().putInt("audio_session",it.audioSessionId).apply();it.start();state(true)};prepareAsync()}}catch(e:Exception){skipBad()}
+  try{player=MediaPlayer().apply{setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());setDataSource(this@AutoMusicService,Uri.parse(tracks[index]));isLooping=false;setOnCompletionListener{loop=musicPrefs(this@AutoMusicService).getInt("loop",0);if(loop==1&&musicPrefs(this@AutoMusicService).getString("manual_next","").isNullOrEmpty()&&!musicPrefs(this@AutoMusicService).getBoolean("stop_after",false))play() else next()};setOnErrorListener{_,_,_->skipBad();true};setOnPreparedListener{failed=0;musicPrefs(this@AutoMusicService).edit().putInt("audio_session",it.audioSessionId).apply();if(!fadePaused){it.start();state(true)}else state(false)};prepareAsync()}}catch(e:Exception){skipBad()}
  }
  private fun skipBad(){failed++;if(failed>=tracks.size){stopSelf();return};index=(index+1)%tracks.size;handler.post{play()}}
- override fun onDestroy(){handler.removeCallbacksAndMessages(null);state(false);musicPrefs(this).edit().remove("current").remove("next").remove("manual_next").remove("play_order").remove("audio_session").putInt("position",0).putInt("duration",0).apply();player?.release();session?.release();super.onDestroy()}
+ override fun onDestroy(){if(active===this)active=null;handler.removeCallbacksAndMessages(null);state(false);musicPrefs(this).edit().remove("current").remove("next").remove("manual_next").remove("play_order").remove("audio_session").putInt("position",0).putInt("duration",0).apply();player?.release();session?.release();super.onDestroy()}
 }
 @Composable internal fun AutoMusicDialog(c:Context,onClose:()->Unit){
  val p=remember{musicPrefs(c)}
