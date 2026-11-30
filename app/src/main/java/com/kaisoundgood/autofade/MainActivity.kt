@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
    val nightKey=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(night.time)
    val nightDay=listOf("อา","จ","อ","พ","พฤ","ศ","ส")[night.get(Calendar.DAY_OF_WEEK)-1]
    val manualShowStarts=remember { mutableStateMapOf<String,Int>() }
+   val manualShowPauses=remember { mutableStateMapOf<String,Int>() }
    val effectiveSchedule=if(overrideDate==nightKey)nightDay+"\n"+overrideText else bandSchedule
    LaunchedEffect(nightKey){if(overrideDate.isNotEmpty()&&overrideDate!=nightKey){overrideDate="";overrideText="";prefs.edit().remove("override_date").remove("override_text").apply()}}
 
@@ -374,12 +375,14 @@ class MainActivity : ComponentActivity() {
           TextButton(onClick={options=true}) { Text("ตั้งค่า") }
          }
         }
+        Row(Modifier.fillMaxWidth().then(if(!rtaPage)Modifier.weight(1f) else Modifier),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+        Column(Modifier.weight(if(rtaPage&&!standby)2.1f else 1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
         Column(Modifier.fillMaxWidth().then(if(rtaPage) Modifier.height((clockSize*1.5f+26f).dp) else Modifier.weight(1f)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
          val tint=when(clockStyle){0->Color(0xFF70E8FF);1->Color(0xFF36D6BC);2->Color.White;else->Color(0xFFE4F5FF)}
          Box(Modifier.fillMaxWidth().then(if(clockStyle==0) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF0D1522),Color.Black)),RoundedCornerShape(24.dp)).border(1.dp,Color(0xFF26384B),RoundedCornerShape(24.dp)) else Modifier).padding(4.dp),contentAlignment=Alignment.Center) {
           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-          BandSchedulePanel(effectiveSchedule,clock,false,Modifier.weight(1f),manualShowStarts)
-          Box(Modifier.weight(1.4f),contentAlignment=Alignment.Center){
+          BandSchedulePanel(effectiveSchedule,clock,false,Modifier.weight(1f),manualShowStarts,manualShowPauses)
+          Box(Modifier.weight(1.05f),contentAlignment=Alignment.Center){
           if(clockStyle==0) BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
            val density=androidx.compose.ui.platform.LocalDensity.current
            val fs=with(density) { minOf(maxWidth.value*.183f,clockSize*1.05f).dp.toSp() }
@@ -392,7 +395,7 @@ class MainActivity : ComponentActivity() {
            }
           } else Text(clock,fontSize=(clockSize*.82f).sp,fontWeight=if(clockStyle==2) FontWeight.Light else FontWeight.Black,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,color=tint,maxLines=1,softWrap=false)
           }
-          BandSchedulePanel(effectiveSchedule,clock,true,Modifier.weight(1f),manualShowStarts)
+          BandSchedulePanel(effectiveSchedule,clock,true,Modifier.weight(.65f),manualShowStarts,manualShowPauses,true)
           }
          }
 
@@ -415,6 +418,9 @@ class MainActivity : ComponentActivity() {
            }
           }
          }
+        }
+        }
+        if(rtaPage&&!standby) BandSchedulePanel(effectiveSchedule,clock,true,Modifier.weight(1f),manualShowStarts,manualShowPauses,false)
         }
         if(!standby && rtaPage) {
          Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -1574,7 +1580,7 @@ internal fun bandSlots(raw:String,day:String):List<BandSlot>{
  }
  return result.sortedBy{it.start}
 }
-@Composable private fun BandSchedulePanel(raw:String,clock:String,current:Boolean,modifier:Modifier,manualStarts:MutableMap<String,Int>){
+@Composable private fun BandSchedulePanel(raw:String,clock:String,current:Boolean,modifier:Modifier,manualStarts:MutableMap<String,Int>,pauses:MutableMap<String,Int>,nameOnly:Boolean=false){
  val cal=Calendar.getInstance()
  val minute=cal.get(Calendar.HOUR_OF_DAY)*60+cal.get(Calendar.MINUTE)
  if(minute<720)cal.add(Calendar.DAY_OF_YEAR,-1)
@@ -1585,8 +1591,9 @@ internal fun bandSlots(raw:String,day:String):List<BandSlot>{
  val dateKey=java.text.SimpleDateFormat("yyyyMMdd",Locale.US).format(cal.time)
  fun key(slot:BandSlot)=dateKey+"|"+slot.start+"|"+slot.name
  fun start(slot:BandSlot)=manualStarts[key(slot)]?:slot.start*60
+ fun tick(slot:BandSlot)=pauses[key(slot)]?:nowSec
  fun end(slot:BandSlot)=start(slot)+(slot.end-slot.start)*60
- val active=slots.lastOrNull{nowSec>=start(it)&&nowSec<end(it)}
+ val active=slots.lastOrNull{tick(it)>=start(it)&&tick(it)<end(it)}
  val next=slots.firstOrNull{start(it)>nowSec}
  val shown=active?:next
  fun fmt(seconds:Int):String{val v=seconds.coerceAtLeast(0);return String.format(Locale.US,"%02d:%02d",v/60,v%60)}
@@ -1599,25 +1606,27 @@ internal fun bandSlots(raw:String,day:String):List<BandSlot>{
  if(current){
  val status=if(active!=null)"SHOW" else if(next!=null)"STANDBY" else "END"
  val tint=if(active!=null)green else if(next!=null)yellow else Color.Gray
- Text(status,fontSize=10.sp,color=tint,fontWeight=FontWeight.Bold)
- Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
- Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
- Text(if(active!=null)"โชว์ไปแล้ว" else "สแตนบาย",fontSize=9.sp,color=Color.LightGray,maxLines=1)
- Text(if(active!=null)fmt(nowSec-start(active)) else if(next!=null)fmt(start(next)-nowSec) else "--:--",fontSize=17.sp,fontWeight=FontWeight.Bold,color=if(active!=null)green else frame,maxLines=1)
+ Text(if(nameOnly)status else if(active!=null)"กำลังโชว์ (SHOW)" else if(next!=null)"สแตนบาย" else "END",fontSize=12.sp,color=frame,fontWeight=FontWeight.Bold)
+ if(nameOnly){
+ Text(shown?.name?:"จบการแสดง",fontSize=22.sp,fontWeight=FontWeight.ExtraBold,color=tint.copy(alpha=if(active!=null&&!pulse).65f else 1f),maxLines=1)
+ Text(shown?.time?:"",fontSize=10.sp,color=Color.LightGray)
+ }else{
+ Row(Modifier.fillMaxWidth().padding(vertical=5.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+ val values=listOf("เวลาโชว์" to (shown?.let{fmt((it.end-it.start)*60)}?:"--:--"),(if(active!=null)"เล่นไปแล้ว" else "สแตนบาย") to (if(active!=null)fmt(tick(active)-start(active)) else if(next!=null)fmt(start(next)-nowSec) else "--:--"),"เหลือเวลา" to (active?.let{fmt(end(it)-tick(it))}?:shown?.let{fmt((it.end-it.start)*60)}?:"--:--"))
+ values.forEachIndexed{i,v->Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){Text(v.first,fontSize=10.sp,color=Color.LightGray,maxLines=1);Text(v.second,fontSize=22.sp,fontWeight=FontWeight.Black,color=listOf(Color.White,green,yellow)[i],maxLines=1);Text("นาที",fontSize=9.sp,color=Color.LightGray)}}
  }
- Column(Modifier.weight(1.35f),horizontalAlignment=Alignment.CenterHorizontally){
- Text(shown?.name?:"จบการแสดง",color=tint.copy(alpha=if(active!=null&&!pulse).78f else 1f),fontSize=19.sp,lineHeight=21.sp,fontWeight=FontWeight.ExtraBold,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
- if(shown!=null)Text("เริ่มโชว์",modifier=Modifier.clickable{manualStarts[key(shown)]=nowSec}.padding(horizontal=5.dp,vertical=3.dp),fontSize=10.sp,lineHeight=12.sp,color=green,fontWeight=FontWeight.Bold)
+ Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)){
+ val paused=shown!=null&&pauses.containsKey(key(shown))
+ listOf("▶ เริ่มโชว์","Ⅱ "+if(paused)"เล่นต่อ" else "หยุด/พัก","↻ รีเซ็ต").forEachIndexed{i,label->
+ val enabled=shown!=null&&(i!=1||active!=null)
+ Box(Modifier.weight(1f).border(1.dp,if(i==0)green else Color(0xFF52799C),RoundedCornerShape(10.dp)).clickable(enabled=enabled){shown?.let{slot->val k=key(slot);when(i){0->{pauses.remove(k);manualStarts[k]=nowSec};1->{val p=pauses.remove(k);if(p==null)pauses[k]=nowSec else manualStarts[k]=start(slot)+nowSec-p};2->{pauses.remove(k);manualStarts.remove(k)}}}}.padding(vertical=6.dp),contentAlignment=Alignment.Center){Text(label,fontSize=10.sp,color=if(enabled)Color.White else Color.Gray,maxLines=1)}
  }
- Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
- Text(if(active!=null)"เหลือเวลา" else "เวลาโชว์",fontSize=9.sp,color=Color.LightGray,maxLines=1)
- Text(if(active!=null)fmt(end(active)-nowSec) else if(next!=null)fmt((next.end-next.start)*60) else "--:--",fontSize=17.sp,fontWeight=FontWeight.Bold,color=frame,maxLines=1)
  }
  }
  }else{
  Text("LINE UP · $day",fontSize=10.sp,color=Color.Gray)
  slots.forEach{slot->
- val ended=nowSec>=end(slot)|| (active!=null&&slot.start<active.start)
+ val ended=tick(slot)>=end(slot)|| (active!=null&&slot.start<active.start)
  val showing=slot==active
  val status=if(showing)"SHOW" else if(ended)"END" else "STANDBY"
  val tint=if(showing)green else if(ended)Color.Gray else yellow
