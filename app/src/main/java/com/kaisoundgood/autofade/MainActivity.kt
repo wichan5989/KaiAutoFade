@@ -684,6 +684,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
  var mode by remember { mutableStateOf(runCatching{RtaMode.valueOf(rp.getString("mode","AREA") ?: "AREA")}.getOrDefault(RtaMode.AREA)) }
  var geq by remember { mutableStateOf(rp.getBoolean("geq",true)) }
  var settingsOpen by remember { mutableStateOf(false) }
+ var meterOpen by remember { mutableStateOf(false) }
  var latencyMs by remember { mutableLongStateOf(-1L) }
  var latencySamples by remember { mutableStateOf(emptyList<Long>()) }
 
@@ -1018,6 +1019,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     Text("FB Line Height: "+(fbHeight*100).toInt()+"%")
     Slider(value=fbHeight,onValueChange={fbHeight=it},valueRange=.1f..1f)
     TextButton(onClick={fbHistoryOpen=true}){Text("FB History / Assist")}
+    TextButton(onClick={meterOpen=true}){Text("Multi Meter Monitor")}
     Text("RTA Reference / Target Curve")
     Row { listOf("Off","Flat","Gentle","Bass tilt").forEachIndexed{i,label->TextButton(onClick={targetCurve=i;if(i!=0)reference=null}){Text((if(targetCurve==i)"● " else "")+label,fontSize=11.sp)}} }
     if(targetCurve!=0){
@@ -1055,6 +1057,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     Row { TextButton(onClick={seconds=when(seconds){10->30;30->60;else->10}}){Text("History "+seconds+"s")};TextButton(onClick={style=if(style==RtaStyle.SMOOTH)RtaStyle.PIXEL_LED else RtaStyle.SMOOTH}){Text(style.name)};TextButton(onClick={historyBuffer.clear();history=emptyList()}){Text("Clear")} }
    }
   },confirmButton={TextButton(onClick={settingsOpen=false}){Text("Done")}})
+  if(meterOpen) MultiMeterDialog(activeIp,mixer){meterOpen=false}
   if(fbHistoryOpen) AlertDialog(onDismissRequest={fbHistoryOpen=false},title={Text("FB History / Smart Assist")},text={
    Column(Modifier.verticalScroll(rememberScrollState())){
     Text("Manual advice only · no EQ writes",color=Color(0xFFFFBB64))
@@ -1599,4 +1602,61 @@ private object KaiDiagnostics {
  }
  fun read(context:android.content.Context):String=runCatching{java.io.File(context.filesDir,"kai_crash.log").takeIf{it.exists()}?.readText()?.takeLast(64000)?:"No crash log"}.getOrDefault("Cannot read crash log")
  fun clear(context:android.content.Context){runCatching{java.io.File(context.filesDir,"kai_crash.log").delete()}}
+}
+
+@Composable private fun MultiMeterDialog(host:String,enabled:Boolean,onClose:()->Unit){
+ var readings by remember(host){mutableStateOf(emptyList<Float>())}
+ var status by remember(host){mutableStateOf("Waiting for meter data")}
+ LaunchedEffect(host,enabled){
+  if(!enabled){status="Select M32 RTA source first";return@LaunchedEffect}
+  while(isActive){
+   try{
+    withContext(Dispatchers.IO){
+     DatagramSocket().use{socket->
+      socket.connect(InetAddress.getByName(host),10023);socket.soTimeout=250
+      fun str(v:String):ByteArray{val b=(v+"\u0000").toByteArray(Charsets.UTF_8);return b+ByteArray((4-b.size%4)%4)}
+      val request=str("/meters")+str(",s")+str("/meters/2")
+      val packet=DatagramPacket(ByteArray(4096),4096)
+      var subscribed=0L;var last=android.os.SystemClock.elapsedRealtime()
+      while(isActive){
+       val now=android.os.SystemClock.elapsedRealtime()
+       if(now-subscribed>=1000L){socket.send(DatagramPacket(request,request.size));subscribed=now}
+       packet.length=packet.data.size
+       try{socket.receive(packet)}catch(e:SocketTimeoutException){
+        if(now-last>1500L)withContext(Dispatchers.Main){readings=emptyList();status="No fresh meter data"}
+        continue
+       }
+       val values=runCatching{
+        val b=ByteBuffer.wrap(packet.data,0,packet.length).order(ByteOrder.BIG_ENDIAN)
+        fun readStr():String{val start=b.position();while(b.hasRemaining()&&b.get()!=0.toByte()){};val end=b.position()-1;require(end>=start&&packet.data[end]==0.toByte());b.position((b.position()+3) and -4);return String(packet.data,start,end-start,Charsets.UTF_8)}
+        require(readStr()=="/meters/2"&&readStr()==",b")
+        val len=b.int;require(len>=8&&len<=b.remaining());b.order(ByteOrder.LITTLE_ENDIAN)
+        val count=b.int;require(count in 1..128&&len==4+count*4)
+        List(count){b.float.also{require(it.isFinite()&&it>=0f&&it<=16f)}.let{(20f*log10(it.coerceAtLeast(.000001f))).coerceIn(-120f,24f)}}
+       }.getOrNull()
+       if(values!=null){last=android.os.SystemClock.elapsedRealtime();withContext(Dispatchers.Main){readings=values;status="Live · /meters/2 · ${values.size} slots"};delay(80)}
+       else if(now-last>1500L)withContext(Dispatchers.Main){readings=emptyList();status="Unsupported meter packet layout"}
+      }
+     }
+    }
+   }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){readings=emptyList();status="Disconnected";delay(1000)}
+  }
+ }
+ AlertDialog(onDismissRequest=onClose,title={Text("Multi Meter Monitor · diagnostic")},text={
+  Column(Modifier.verticalScroll(rememberScrollState())){
+   Text(status)
+   Text("Read only · raw output meter slots; channel mapping requires verification",fontSize=11.sp)
+   readings.forEachIndexed{i,db->
+    Row(verticalAlignment=Alignment.CenterVertically){
+     Text("Slot ${i+1}",modifier=Modifier.width(65.dp),fontSize=11.sp)
+     Canvas(Modifier.weight(1f).height(9.dp)){
+      drawRect(Color.DarkGray)
+      drawRect(if(db>=-3f)Color.Red else if(db>=-12f)Color.Yellow else Color.Green,size=androidx.compose.ui.geometry.Size(size.width*((db+60f)/60f).coerceIn(0f,1f),size.height))
+     }
+     Text(String.format(java.util.Locale.US,"%5.1f",db),modifier=Modifier.width(48.dp),fontSize=11.sp)
+    }
+   }
+   Text("Main / Bus / DCA labels pending hardware validation",fontSize=11.sp)
+  }
+ },confirmButton={TextButton(onClick=onClose){Text("Close")}})
 }
