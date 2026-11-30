@@ -1592,16 +1592,27 @@ internal fun bandSlots(raw:String,day:String):List<BandSlot>{
  fun fmt(seconds:Int):String{val v=seconds.coerceAtLeast(0);return String.format(Locale.US,"%02d:%02d",v/60,v%60)}
  val green=Color(0xFF36D6BC)
  val yellow=Color(0xFFFFD54F)
- Column(modifier.padding(horizontal=6.dp),horizontalAlignment=if(current)Alignment.CenterHorizontally else Alignment.Start){
+ val pulse=clock.takeLast(2).toIntOrNull()?.rem(2)==0
+ val frame=if(active!=null)Color(0xFFFF4058) else if(next!=null)Color(0xFFFF9800) else Color.Gray
+ val panelModifier=if(current)modifier.padding(horizontal=3.dp).border(2.dp,frame.copy(alpha=if(shown!=null&&!pulse).22f else .95f),RoundedCornerShape(12.dp)).padding(horizontal=5.dp,vertical=5.dp) else modifier.padding(horizontal=6.dp)
+ Column(panelModifier,horizontalAlignment=if(current)Alignment.CenterHorizontally else Alignment.Start){
  if(current){
  val status=if(active!=null)"SHOW" else if(next!=null)"STANDBY" else "END"
  val tint=if(active!=null)green else if(next!=null)yellow else Color.Gray
  Text(status,fontSize=10.sp,color=tint,fontWeight=FontWeight.Bold)
- val pulse=clock.takeLast(2).toIntOrNull()?.rem(2)==0
- Text(shown?.name?:"จบการแสดง",color=tint.copy(alpha=if(active!=null&&!pulse).78f else 1f),fontSize=20.sp,lineHeight=22.sp,fontWeight=FontWeight.ExtraBold,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
- if(shown!=null){
- Text(if(active!=null)"เล่น "+fmt(nowSec-start(shown))+"  •  เหลือ "+fmt(end(shown)-nowSec) else "สแตนบาย "+fmt(start(shown)-nowSec),fontSize=10.sp,lineHeight=12.sp,color=Color.LightGray,maxLines=1)
- Text("เริ่มโชว์",modifier=Modifier.clickable{manualStarts[key(shown)]=nowSec}.padding(horizontal=10.dp,vertical=3.dp),fontSize=10.sp,lineHeight=12.sp,color=green,fontWeight=FontWeight.Bold)
+ Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
+ Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
+ Text(if(active!=null)"โชว์ไปแล้ว" else "สแตนบาย",fontSize=9.sp,color=Color.LightGray,maxLines=1)
+ Text(if(active!=null)fmt(nowSec-start(active)) else if(next!=null)fmt(start(next)-nowSec) else "--:--",fontSize=17.sp,fontWeight=FontWeight.Bold,color=if(active!=null)green else frame,maxLines=1)
+ }
+ Column(Modifier.weight(1.35f),horizontalAlignment=Alignment.CenterHorizontally){
+ Text(shown?.name?:"จบการแสดง",color=tint.copy(alpha=if(active!=null&&!pulse).78f else 1f),fontSize=19.sp,lineHeight=21.sp,fontWeight=FontWeight.ExtraBold,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+ if(shown!=null)Text("เริ่มโชว์",modifier=Modifier.clickable{manualStarts[key(shown)]=nowSec}.padding(horizontal=5.dp,vertical=3.dp),fontSize=10.sp,lineHeight=12.sp,color=green,fontWeight=FontWeight.Bold)
+ }
+ Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
+ Text(if(active!=null)"เหลือเวลา" else "เวลาโชว์",fontSize=9.sp,color=Color.LightGray,maxLines=1)
+ Text(if(active!=null)fmt(end(active)-nowSec) else if(next!=null)fmt((next.end-next.start)*60) else "--:--",fontSize=17.sp,fontWeight=FontWeight.Bold,color=frame,maxLines=1)
+ }
  }
  }else{
  Text("LINE UP · $day",fontSize=10.sp,color=Color.Gray)
