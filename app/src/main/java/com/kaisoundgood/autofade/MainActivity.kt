@@ -156,6 +156,19 @@ class MainActivity : ComponentActivity() {
     if(uri!=null)runCatching{require(backupIdle());val bytes=requireNotNull(contentResolver.openInputStream(uri)).use{java.io.ByteArrayOutputStream().let{out->val buf=ByteArray(4096);while(true){val n=it.read(buf);if(n<0)break;require(out.size()+n<=262144);out.write(buf,0,n)};out.toByteArray()}};require(bytes.size<=262144);val raw=String(bytes,Charsets.UTF_8);validateKaiBackup(raw);restoreData=raw}.onFailure{backupMessage="Restore failed: "+it.message}
    }
    fun arm(at:Long,test:Boolean) { if(!test && lockAfter && !admin.isAdminActive(adminComponent)){setup=true;return}; startForegroundService(Intent(this@MainActivity,FadeService::class.java).putExtra("target",at).putExtra("test",test).putExtra("repeat",repeatDaily).putExtra("lock",lockAfter)); armedAt=at; fadeStatus="ARMED" }
+   var dailyConfirm by remember { mutableStateOf(false) }
+   if(dailyConfirm) AlertDialog(onDismissRequest={dailyConfirm=false},title={Text("Daily Auto Arm")},text={Text("ตั้ง Timer ซ้ำทุกวันตามเวลาที่เลือก รวมถึง Fade M32 และ Shutdown หากเปิดไว้ กด Cancel เพื่อหยุดการตั้งซ้ำ")},confirmButton={TextButton(onClick={
+    dailyConfirm=false
+    if(backupIdle()&&armedAt==0L){
+     val now=Calendar.getInstance()
+     val next=(now.clone() as Calendar).apply{set(Calendar.HOUR_OF_DAY,hour);set(Calendar.MINUTE,minute);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);if(timeInMillis-now.timeInMillis<15000L)add(Calendar.DAY_OF_YEAR,1)}
+     if(lockAfter&&!admin.isAdminActive(adminComponent)){setup=true}else{
+      repeatDaily=true;prefs.edit().putBoolean("repeat",true).commit()
+      startForegroundService(Intent(this@MainActivity,FadeService::class.java).putExtra("target",next.timeInMillis).putExtra("test",false).putExtra("repeat",true).putExtra("lock",lockAfter))
+      armedAt=next.timeInMillis;fadeStatus="ARMED";timerSettings=false
+     }
+    }
+   }){Text("Arm daily")}},dismissButton={TextButton(onClick={dailyConfirm=false}){Text("Cancel")}})
    fun mediaToggle() {
     if(fadeStatus=="FADING") return
     val key=if(playing) android.view.KeyEvent.KEYCODE_MEDIA_PAUSE else android.view.KeyEvent.KEYCODE_MEDIA_PLAY
@@ -221,6 +234,7 @@ class MainActivity : ComponentActivity() {
       Text("Fade 5 วินาที / รอ 5 วินาที")
       Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=m32Shutdown,enabled=m32Fade,onCheckedChange={m32Shutdown=it;prefs.edit().putBoolean("m32_shutdown",it).apply()});Text("ขอ Shutdown M32")}
       Text("Shutdown ยังไม่ยืนยันจากเครื่องจริง",fontSize=12.sp)
+      TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={dailyConfirm=true;timerSettings=false}){Text("Daily Auto Arm · ตั้งซ้ำทุกวัน")}
     }},confirmButton={TextButton(onClick={timerSettings=false}){Text("เสร็จสิ้น")}})
     if(backupMessage.isNotEmpty())AlertDialog(onDismissRequest={backupMessage=""},title={Text("Backup / Restore")},text={Text(backupMessage)},confirmButton={TextButton(onClick={backupMessage=""}){Text("OK")}})
     restoreData?.let{raw->AlertDialog(onDismissRequest={restoreData=null},title={Text("Restore Settings")},text={Text("แทนที่การตั้งค่าแอปจากไฟล์ ไม่กู้คืน Timer ที่กำลังทำงาน และปิด EQ WRITE เพื่อความปลอดภัย")},confirmButton={TextButton(onClick={
