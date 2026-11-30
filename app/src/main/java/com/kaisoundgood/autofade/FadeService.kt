@@ -33,6 +33,7 @@ class FadeService : Service() {
    val minutes=intent.getIntExtra("minutes",0)
    if(minutes in listOf(5,10,15,30)&&old-System.currentTimeMillis()>15000L&&prefs.getString("active_status","")=="ARMED"&&original==null&&mixerJob?.isAlive!=true){
     val next=old+minutes*60000L
+    KaiDailyReport.add(this,"OVERTIME","+$minutes min")
     if(!prefs.contains("daily_base_target"))prefs.edit().putLong("daily_base_target",old).commit()
     TimerAlarm.cancel(this)
     prefs.edit().putLong("active_target",next).commit()
@@ -49,7 +50,7 @@ class FadeService : Service() {
     TimerAlarm.cancel(this);target=0L
     val reason=if(savedStatus in listOf("FADING","M32_SEQUENCE"))"FADE INTERRUPTED — manual check required" else "TIMER INTERRUPTED"
     prefs.edit().putString("last_result",reason).putLong("last_run",System.currentTimeMillis()).putInt("fade_progress",0).remove("fade_stage").commit()
-    save(reason);stopSelf();return START_NOT_STICKY
+    KaiDailyReport.add(this,"INTERRUPTED",reason);save(reason);stopSelf();return START_NOT_STICKY
    }
   }
   if(mixerJob?.isAlive==true)return START_STICKY
@@ -169,6 +170,7 @@ class FadeService : Service() {
    var result=if(audio.isMusicActive) "AUDIO ACTIVE / PAUSE UNCONFIRMED" else "NO ACTIVE AUDIO / PAUSE UNCONFIRMED"
    if(mixerResult.isNotEmpty())result+=" / "+mixerResult
    if(lock&&!test) { val admin=getSystemService(DevicePolicyManager::class.java); result=if(admin.isAdminActive(ComponentName(this@FadeService,FadeAdmin::class.java)) && runCatching { admin.lockNow() }.isSuccess) result+" / LOCK REQUESTED" else result+" / LOCK FAILED" }
+   KaiDailyReport.add(this,if(test)"TEST" else "TIMER RESULT",result)
    prefs.edit().putString("last_result",result).putLong("last_run",System.currentTimeMillis()).apply()
    if(repeat&&!test){
     target=Calendar.getInstance().apply { timeInMillis=prefs.getLong("daily_base_target",target);add(Calendar.DAY_OF_YEAR,1);while(timeInMillis<=System.currentTimeMillis())add(Calendar.DAY_OF_YEAR,1) }.timeInMillis
@@ -177,6 +179,6 @@ class FadeService : Service() {
     save("ARMED");waitForTarget()
    }else{target=0;save(result);stopSelf()}
  }
- private fun cancel(){prefs.edit().remove("daily_base_target").apply();mixerCancelled=true;mixerJob?.interrupt();TimerAlarm.cancel(this);handler.removeCallbacksAndMessages(null);original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };original=null;target=0;save("CANCELLED");stopSelf()}
+ private fun cancel(){KaiDailyReport.add(this,"CANCEL","Timer cancelled");prefs.edit().remove("daily_base_target").apply();mixerCancelled=true;mixerJob?.interrupt();TimerAlarm.cancel(this);handler.removeCallbacksAndMessages(null);original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };original=null;target=0;save("CANCELLED");stopSelf()}
  override fun onDestroy(){mixerCancelled=true;mixerJob?.interrupt();handler.removeCallbacksAndMessages(null); original?.let { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC,it,0) } };wake?.let{if(it.isHeld)it.release()};super.onDestroy()}
 }
