@@ -806,6 +806,8 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
   val previous=FloatArray(31){-120f}
   val peakIndex=IntArray(31){-1}
   val stableMs=LongArray(31)
+  val trend=FloatArray(31)
+  val risk=FloatArray(31)
   var lastFrame=0L
   while(isActive){
    if(!fbEnabled){fbBands=emptyList();fbStrength=List(31){0f};break}
@@ -813,7 +815,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    val raw=fbRaw
    if(now-fbAt>500){
     if(scores.any{it!=0f}||fbBands.isNotEmpty()){scores.fill(0f);fbBands=emptyList();fbStrength=scores.toList()}
-    held.fill(0L);previous.fill(-120f);peakIndex.fill(-1);stableMs.fill(0L);lastFrame=0L
+    held.fill(0L);previous.fill(-120f);peakIndex.fill(-1);stableMs.fill(0L);trend.fill(0f);risk.fill(0f);fbStrength=List(31){0f};lastFrame=0L
    }else if(fbAt!=lastFrame&&raw.size>=31){
     val dt=if(lastFrame==0L)50L else (fbAt-lastFrame).coerceIn(1L,150L)
     lastFrame=fbAt
@@ -848,6 +850,11 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
       }
       if(!stationary&&peakIndex[i]>=0)target[i]*=.85f
      }
+     val slope=if(stationary&&previous[i]>-119f&&peaks[i]>-119f)((peaks[i]-previous[i])*1000f/dt.toFloat()).coerceIn(-40f,40f)else 0f
+     val trendAlpha=(1.0-kotlin.math.exp(-dt/220.0)).toFloat()
+     trend[i]=if(stationary)trend[i]+(slope-trend[i])*trendAlpha else 0f
+     val predicted=if(smartFb&&stationary&&stableMs[i]>=150L&&target[i]>.35f&&trend[i]>3f)(target[i]+(trend[i]/40f).coerceIn(0f,.25f)).coerceAtMost(.79f)else 0f
+     risk[i]=if(predicted>risk[i])predicted else max(predicted,risk[i]*(1f-trendAlpha))
      peakIndex[i]=idx
      val tau=if(target[i]>scores[i])85.0 else 250.0
      val alpha=(1.0-kotlin.math.exp(-dt/tau)).toFloat()
@@ -857,7 +864,7 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     }
     val threshold=if(smartFb)350L else 250L
     fbBands=(0..30).filter{held[it]>=threshold&&(!smartFb||stableMs[it]>=200L)}.sortedByDescending{scores[it]}.take(5)
-    fbStrength=scores.mapIndexed{i,v->if(i in fbBands)max(.85f,v) else min(.79f,v)}
+    fbStrength=scores.mapIndexed{i,v->if(i in fbBands)max(.85f,v) else min(.79f,max(v,risk[i]))}
    }
    delay(50)
   }
