@@ -1029,7 +1029,37 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
     Row { TextButton(onClick={seconds=when(seconds){10->30;30->60;else->10}}){Text("History "+seconds+"s")};TextButton(onClick={style=if(style==RtaStyle.SMOOTH)RtaStyle.PIXEL_LED else RtaStyle.SMOOTH}){Text(style.name)};TextButton(onClick={historyBuffer.clear();history=emptyList()}){Text("Clear")} }
    }
   },confirmButton={TextButton(onClick={settingsOpen=false}){Text("Done")}})
-  if(fbHistoryOpen) AlertDialog(onDismissRequest={fbHistoryOpen=false},title={Text("FB History / Assist")},text={Column(Modifier.verticalScroll(rememberScrollState())){Text("Red events · current session");fbCounts.indices.filter{fbCounts[it]>0}.sortedByDescending{fbCounts[it]}.forEach{i->Text("${bandHz[i]} Hz · ${fbCounts[i]} events")};if(fbCounts.all{it==0})Text("No red events");Text("Current candidates (manual only)");fbBands.forEach{i->Text("${bandHz[i]} Hz · inspect, try -1 to -3 dB if confirmed")};TextButton(onClick={fbCounts=List(31){0}}){Text("Clear history")}}},confirmButton={TextButton(onClick={fbHistoryOpen=false}){Text("Close")}})
+  if(fbHistoryOpen) AlertDialog(onDismissRequest={fbHistoryOpen=false},title={Text("FB History / Smart Assist")},text={
+   Column(Modifier.verticalScroll(rememberScrollState())){
+    Text("Manual advice only · no EQ writes",color=Color(0xFFFFBB64))
+    Text(if(peq)"PEQ · Mix $mixBus" else "GEQ · Rack $rack / "+if(bank==0)"A" else "B")
+    val ready=mixer&&(if(peq)peqLive else online)
+    val fresh=fbEnabled&&!frozen&&android.os.SystemClock.elapsedRealtime()-fbAt<=500L
+    if(!ready)Text("EQ not live · verify target before adjusting")
+    if(!fresh)Text("No fresh FB data")
+    else if(fbBands.isEmpty())Text("No persistent FB candidates")
+    else fbBands.take(5).forEach{i->
+     val hz=bandHz[i]
+     val score=fbStrength.getOrElse(i){0f}
+     val cut=if(score>=.95f)3 else if(score>=.90f)2 else 1
+     Text("$hz Hz · persistent candidate",color=Color(0xFFFFBB64))
+     if(peq){
+      Text("Bell · approx. $hz Hz · -$cut dB · Q 6")
+      Text("Check actual peak and available PEQ band first",fontSize=11.sp)
+     }else{
+      val current=if(ready)gains?.getOrNull(i)else null
+      val next=current?.let{(it-cut).coerceAtLeast(-15f)}
+      Text(if(current!=null&&next!=null)String.format(java.util.Locale.US,"Gain %.1f → %.1f dB",current,next)else "Try -$cut dB relative to current gain")
+     }
+     Text("Listen and recheck RTA before another cut",fontSize=11.sp)
+     HorizontalDivider()
+    }
+    Text("Red events · current session")
+    fbCounts.indices.filter{fbCounts[it]>0}.sortedByDescending{fbCounts[it]}.forEach{i->Text("${bandHz[i]} Hz · ${fbCounts[i]} events")}
+    if(fbCounts.all{it==0})Text("No red events")
+    TextButton(onClick={fbCounts=List(31){0}}){Text("Clear history")}
+   }
+  },confirmButton={TextButton(onClick={fbHistoryOpen=false}){Text("Close")}})
   if(compareOpen){
    val b=if(peq)peqSnapshot else gains
    val ready=if(peq)peqLive else online
