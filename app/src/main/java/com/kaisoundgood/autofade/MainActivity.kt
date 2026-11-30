@@ -1263,6 +1263,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  drawRtaReference(reference,floor,false)
  drawFbMarkers(fbBands,levels,floor,false,fbLabels,fbHeight)
  for(j in 0..6){val y=h*j/6;drawLine(Color.Gray.copy(alpha=.35f),Offset(0f,y),Offset(size.width,y))}
+ drawLine(Color(0xFFE0E0E0),Offset(0f,h/2),Offset(size.width,h/2),1.5.dp.toPx())
  gains.forEachIndexed{i,g->val x=(i+.5f)*dx;val y=h*(15f-(if(i==dragBand)dragValue else g))/30f;drawLine(Color(0xFF090A0B),Offset(x,0f),Offset(x,h),3f);drawRect(Brush.verticalGradient(listOf(Color.LightGray,Color.DarkGray,Color.LightGray),startY=y-8.dp.toPx(),endY=y+8.dp.toPx()),Offset(x-dx*.28f,y-8.dp.toPx()),Size(dx*.56f,16.dp.toPx()))}
  if(peakHold!=0 && mode!=RtaMode.SPECTROGRAM){
   val now=android.os.SystemClock.elapsedRealtime()
@@ -1417,6 +1418,7 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
    bandHz.forEach{hz->val x=(log10(hz/20.0)/3*w).toFloat();drawLine(Color.Gray.copy(alpha=.3f),Offset(x,0f),Offset(x,h))}
    drawRtaReference(reference,floor,true)
    drawFbMarkers(fb,levels,floor,true,fbLabels,fbHeight)
+   drawLine(Color(0xFFE0E0E0),Offset(0f,h/2),Offset(w,h/2),1.5.dp.toPx())
    values?.let{v->
     fun response(i:Int,x:Float):Float{val delta=(x-v[i*3])*ln(1000f);val width=q(v[i*3+2]).coerceAtLeast(.1f);return (v[i*3+1]*30-15)/(1+4*width*width*sinh(delta)*sinh(delta))}
     fun y(db:Float)=h*(.5f-db/30f)
@@ -1585,7 +1587,7 @@ internal fun bandSlots(raw:String,day:String):List<BandSlot>{
  val tint=if(active!=null)green else if(next!=null)yellow else Color.Gray
  Text(status,fontSize=11.sp,color=tint,fontWeight=FontWeight.Bold)
  val pulse=clock.takeLast(2).toIntOrNull()?.rem(2)==0
- Text(shown?.name?:"จบการแสดง",color=tint.copy(alpha=if(active!=null&&!pulse).45f else 1f),fontSize=18.sp,fontWeight=FontWeight.Bold,maxLines=1)
+ Text(shown?.name?:"จบการแสดง",color=tint.copy(alpha=if(active!=null&&!pulse).78f else 1f),fontSize=if(active!=null)28.sp else 18.sp,lineHeight=if(active!=null)30.sp else 20.sp,fontWeight=FontWeight.ExtraBold,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
  shown?.let{val remaining=(it.start-now).coerceAtLeast(0);Text(if(active==null&&next!=null)String.format(Locale.US,"ขึ้นใน %02d:%02d",remaining/60,remaining%60) else it.time,fontSize=10.sp,color=Color.LightGray)}
  }else{
  Text("LINE UP · $day",fontSize=10.sp,color=Color.Gray)
