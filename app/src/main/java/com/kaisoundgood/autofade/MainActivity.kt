@@ -279,45 +279,18 @@ class MainActivity : ComponentActivity() {
      else{overrideDate=nightKey;overrideText=lines.joinToString("\n");prefs.edit().putString("override_date",overrideDate).putString("override_text",overrideText).commit();overrideEditor=false}
     }){Text("ใช้เฉพาะคืนนี้")}},dismissButton={TextButton(onClick={overrideEditor=false}){Text("ยกเลิก")}})
     if(bandEditor) AlertDialog(onDismissRequest={bandEditor=false},title={Text("Live Band Schedule")},text={OutlinedTextField(value=bandDraft,onValueChange={bandDraft=it},modifier=Modifier.fillMaxWidth().height(300.dp),label={Text("ตารางวงรายสัปดาห์")})},confirmButton={TextButton(onClick={bandSchedule=bandDraft;bandEditor=false}){Text("บันทึก")}},dismissButton={TextButton(onClick={bandEditor=false}){Text("ยกเลิก")}})
-    if(options) AlertDialog(onDismissRequest={options=false},title={Text("ตั้งค่า Kai Auto Fade")},text={Column(Modifier.verticalScroll(rememberScrollState())) { 
+    if(options) androidx.compose.ui.window.Dialog(onDismissRequest={options=false},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
+     Surface(Modifier.fillMaxSize().padding(8.dp),shape=RoundedCornerShape(12.dp)){
+      Column(Modifier.fillMaxSize().padding(12.dp)){
+       Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("ตั้งค่า Kai Auto Fade",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));TextButton(onClick={options=false}){Text("เสร็จสิ้น")}}
+       Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
+         Text("เปิด / ปิด",fontWeight=FontWeight.Bold)
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fbFlash,onCheckedChange={fbFlash=it;prefs.edit().putBoolean("fb_flash",it).apply()});Text("FB Flash")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fadeFlash,onCheckedChange={fadeFlash=it;prefs.edit().putBoolean("fade_flash",it).apply()});Text("Fade Flash")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=playingFlash,onCheckedChange={playingFlash=it});Text("Playing Flash")}
-        TextButton(onClick={diagnosticsText=KaiDiagnostics.read(this@MainActivity);diagnosticsOpen=true}){Text("Crash Log / Diagnostics")}
-        TextButton(onClick={backupPicker.launch("KaiAutoFade-settings.json")}){Text("Backup Settings")}
-        TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={if(backupIdle())restorePicker.launch(arrayOf("application/json","text/plain"))}){Text("Restore Settings")}
-        TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={resetConfirm=true}){Text("คืนค่าเริ่มต้นของแอป",color=Color(0xFFFFBB64))}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=animatedLogo,onCheckedChange={animatedLogo=it});Text("Animated Logo")}
-        TextButton(onClick={logoPicker.launch(arrayOf("image/gif"))}){Text(if(logoFile.exists()) "เปลี่ยนไฟล์ GIF โลโก้" else "เลือกไฟล์ GIF โลโก้ (ยังไม่ได้เลือก)")}
-        TextButton(onClick={options=false;reportOpen=true}){Text("Daily Report")}
-        TextButton(onClick={bandDraft=bandSchedule;options=false;bandEditor=true}){Text("แก้ไขตารางวง / Live Band Schedule")}
-        TextButton(onClick={overrideDraft=if(overrideDate==nightKey)overrideText else bandSlots(bandSchedule,nightDay).joinToString("\n"){it.time+" "+it.name};overrideError="";options=false;overrideEditor=true}){Text(if(overrideDate==nightKey)"Schedule Override · ACTIVE" else "Schedule Override · คืนนี้")}
-
-        Text("Screen Alert Settings",fontWeight=FontWeight.Bold)
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=alertEnabled,onCheckedChange={alertEnabled=it});Text("เปิดการแจ้งเตือนด้วยแสง")}
-        Text("Color Mode")
-        Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=!singleAlertColor,onClick={singleAlertColor=false});Text("Auto Color")}
-        Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=singleAlertColor,onClick={singleAlertColor=true});Text("Single Color")}
-        if(singleAlertColor) Row(verticalAlignment=Alignment.CenterVertically){alertPalette.forEachIndexed{i,c->Box(Modifier.size(32.dp).padding(3.dp).background(c,RoundedCornerShape(6.dp)).border(if(alertColorIndex==i)3.dp else 1.dp,if(alertColorIndex==i)Color.White else Color.Gray,RoundedCornerShape(6.dp)).clickable{alertColorIndex=i})}}
-        Text("ขนาดเส้น "+alertWidth.toInt()+" dp")
-        Slider(value=alertWidth,onValueChange={alertWidth=it},valueRange=1f..12f)
-        Text(String.format(Locale.US,"ความถี่ %.1f Hz",alertSpeed))
-        Slider(value=alertSpeed,onValueChange={alertSpeed=it},valueRange=.25f..2f)
-        Text("ความสว่าง "+(alertBrightness*100).toInt()+"%")
-        Slider(value=alertBrightness,onValueChange={alertBrightness=it},valueRange=.1f..1f)
-        Text("รูปแบบ")
-        listOf("ไล่แสงนุ่ม","เส้นคงที่","ไล่แสงพร้อมขอบเรือง").forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=alertStyle==i,onClick={alertStyle=i});Text(label)}}
-        Text("ตำแหน่ง")
-        listOf("รอบจอ","ด้านบน","ด้านล่าง","ซ้ายและขวา","มุมทั้งสี่").forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=alertPosition==i,onClick={alertPosition=i});Text(label)}}
-        Text("รูปแบบนาฬิกา")
-        listOf("Modern Bold","Digital LED","Minimal","Flip style").forEachIndexed { i,name ->
-         Row(verticalAlignment=Alignment.CenterVertically) {
-          RadioButton(selected=clockStyle==i,onClick={clockStyle=i;prefs.edit().putInt("clock_style",i).apply()})
-          Text(name)
-         }
-        }
-        Text("ระยะเวลา Fade ปุ่มลัด: "+fadeSeconds+" วินาที")
-        Slider(value=fadeSeconds.toFloat(),onValueChange={fadeSeconds=it.roundToInt();prefs.edit().putInt("shortcut_seconds",fadeSeconds).apply()},valueRange=1f..15f,steps=13)
         Row(verticalAlignment=Alignment.CenterVertically) {
          Checkbox(enabled=armedAt==0L,checked=lockAfter,onCheckedChange={enabled -> lockAfter=enabled; if(enabled && !admin.isAdminActive(adminComponent)) startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,adminComponent))})
          Text("ล็อกหน้าจอหลังหยุดเพลง")
@@ -325,6 +298,36 @@ class MainActivity : ComponentActivity() {
         Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(enabled=armedAt==0L,checked=repeatDaily,onCheckedChange={repeatDaily=it}); Text("ตั้งซ้ำทุกวัน") }
         Text("หลัง Fade: "+if(lockAfter) "ล็อกหน้าจอ" else "หยุดเพลงเท่านั้น",fontSize=12.sp)
         Text(if(lockAfter && !adminReady) "ต้องอนุญาต Device Admin ก่อนตั้งเวลา" else "ล็อกหน้าจอโดยไม่ต้อง Root",fontSize=12.sp)
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
+         Text("ปรับระดับ",fontWeight=FontWeight.Bold)
+        Text("ขนาดเส้น "+alertWidth.toInt()+" dp")
+        Slider(value=alertWidth,onValueChange={alertWidth=it},valueRange=1f..12f)
+        Text(String.format(Locale.US,"ความถี่ %.1f Hz",alertSpeed))
+        Slider(value=alertSpeed,onValueChange={alertSpeed=it},valueRange=.25f..2f)
+        Text("ความสว่าง "+(alertBrightness*100).toInt()+"%")
+        Slider(value=alertBrightness,onValueChange={alertBrightness=it},valueRange=.1f..1f)
+        Text("ระยะเวลา Fade ปุ่มลัด: "+fadeSeconds+" วินาที")
+        Slider(value=fadeSeconds.toFloat(),onValueChange={fadeSeconds=it.roundToInt();prefs.edit().putInt("shortcut_seconds",fadeSeconds).apply()},valueRange=1f..15f,steps=13)
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
+         Text("รูปแบบ",fontWeight=FontWeight.Bold)
+         KaiSettingChoice("สี",listOf("Auto Color","Single Color"),if(singleAlertColor)1 else 0){singleAlertColor=it==1}
+        if(singleAlertColor) Row(verticalAlignment=Alignment.CenterVertically){alertPalette.forEachIndexed{i,c->Box(Modifier.size(32.dp).padding(3.dp).background(c,RoundedCornerShape(6.dp)).border(if(alertColorIndex==i)3.dp else 1.dp,if(alertColorIndex==i)Color.White else Color.Gray,RoundedCornerShape(6.dp)).clickable{alertColorIndex=i})}}
+         KaiSettingChoice("รูปแบบแสง",listOf("ไล่แสงนุ่ม","เส้นคงที่","ขอบเรือง"),alertStyle){alertStyle=it}
+         KaiSettingChoice("ตำแหน่ง",listOf("รอบจอ","ด้านบน","ด้านล่าง","ซ้ายและขวา","มุมทั้งสี่"),alertPosition){alertPosition=it}
+         KaiSettingChoice("นาฬิกา",listOf("Modern Bold","Digital LED","Minimal","Flip style"),clockStyle){clockStyle=it;prefs.edit().putInt("clock_style",it).apply()}
+        }
+        Column(Modifier.weight(1.25f).verticalScroll(rememberScrollState())){
+         Text("เครื่องมือ / สิทธิ์",fontWeight=FontWeight.Bold)
+        TextButton(onClick={diagnosticsText=KaiDiagnostics.read(this@MainActivity);diagnosticsOpen=true}){Text("Crash Log / Diagnostics")}
+        TextButton(onClick={backupPicker.launch("KaiAutoFade-settings.json")}){Text("Backup Settings")}
+        TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={if(backupIdle())restorePicker.launch(arrayOf("application/json","text/plain"))}){Text("Restore Settings")}
+        TextButton(enabled=armedAt==0L&&!shortcutActive,onClick={resetConfirm=true}){Text("คืนค่าเริ่มต้นของแอป",color=Color(0xFFFFBB64))}
+        TextButton(onClick={logoPicker.launch(arrayOf("image/gif"))}){Text(if(logoFile.exists()) "เปลี่ยนไฟล์ GIF โลโก้" else "เลือกไฟล์ GIF โลโก้ (ยังไม่ได้เลือก)")}
+        TextButton(onClick={options=false;reportOpen=true}){Text("Daily Report")}
+        TextButton(onClick={bandDraft=bandSchedule;options=false;bandEditor=true}){Text("แก้ไขตารางวง / Live Band Schedule")}
+        TextButton(onClick={overrideDraft=if(overrideDate==nightKey)overrideText else bandSlots(bandSchedule,nightDay).joinToString("\n"){it.time+" "+it.name};overrideError="";options=false;overrideEditor=true}){Text(if(overrideDate==nightKey)"Schedule Override · ACTIVE" else "Schedule Override · คืนนี้")}
         TextButton(onClick={if(android.os.Build.VERSION.SDK_INT>=31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:"+packageName)))}) { Text(if(exact) "Exact Alarm พร้อม" else "เปิดสิทธิ์ Exact Alarm") }
 
  TextButton(enabled=armedAt==0L,onClick={if(admin.isAdminActive(adminComponent)) admin.lockNow() else {options=false;setup=true}}) { Text("ทดสอบล็อกหน้าจอ") }
@@ -339,7 +342,11 @@ class MainActivity : ComponentActivity() {
   startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))
  }) { Text("ถอนการติดตั้ง (เปิดข้อมูลแอป)") }
  TextButton(onClick={options=false;setup=true}) { Text("ตรวจสอบสิทธิ์") }
- }},confirmButton={TextButton(onClick={options=false}) { Text("เสร็จสิ้น") }})
+        }
+       }
+      }
+     }
+    }
     Box(Modifier.fillMaxSize()){
     Surface(Modifier.fillMaxSize(), color=MaterialTheme.colorScheme.background) {
      if(setup) {
@@ -1771,3 +1778,5 @@ internal object KaiDailyReport {
   }
  },confirmButton={TextButton(onClick=onClose){Text("Close")}},dismissButton={TextButton(enabled=report.isNotBlank(),onClick={val clip=context.getSystemService(android.content.ClipboardManager::class.java);clip.setPrimaryClip(android.content.ClipData.newPlainText("Kai Daily Report",report))}){Text("Copy")}})
 }
+
+@Composable private fun KaiSettingChoice(label:String,items:List<String>,selected:Int,onSelect:(Int)->Unit){var expanded by remember{mutableStateOf(false)};Text(label,fontSize=11.sp);Box{OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth()){Text(items.getOrElse(selected){items.first()},fontSize=12.sp)};DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){items.forEachIndexed{i,item->DropdownMenuItem(text={Text(item)},onClick={onSelect(i);expanded=false})}}}}
