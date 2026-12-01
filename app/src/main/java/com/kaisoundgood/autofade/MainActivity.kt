@@ -1074,27 +1074,15 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
    Text(if(!mixer)"● MIC" else if(connected)"● M32 ONLINE" else "● M32 OFFLINE",modifier=Modifier.weight(.85f),color=if(connected)Color(0xFF36D6BC) else if(mixer)Color(0xFFFF6666) else Color.LightGray,fontWeight=FontWeight.Bold,fontSize=11.sp,maxLines=1)
    TextButton(onClick={frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze")}
   }
-  if(settingsOpen) AlertDialog(onDismissRequest={settingsOpen=false},title={Text("RTA Settings")},text={
-   Column(Modifier.verticalScroll(rememberScrollState())) {
-    Text("Source")
-    Row {
-     TextButton(onClick={mixer=false;if(!micGranted)permission.launch(android.Manifest.permission.RECORD_AUDIO)}){Text(if(!mixer)"● MIC" else "MIC")}
-     TextButton(onClick={mixer=true}){Text(if(mixer)"● M32 Follow" else "M32 Follow")}
-    }
+  if(settingsOpen) androidx.compose.ui.window.Dialog(onDismissRequest={settingsOpen=false},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
+   Surface(Modifier.fillMaxSize().padding(8.dp),shape=RoundedCornerShape(12.dp)){
+    Column(Modifier.fillMaxSize().padding(10.dp)){
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("RTA Settings",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));TextButton(onClick={settingsOpen=false}){Text("Done")}}
+     Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+      Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
+       Text("เปิด / ปิด",fontWeight=FontWeight.Bold)
     Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=fbLabels,onCheckedChange={fbLabels=it});Text("FB Labels (Red only)")}
-    Text("FB Line Height: "+(fbHeight*100).toInt()+"%")
-    Slider(value=fbHeight,onValueChange={fbHeight=it},valueRange=.1f..1f)
-    TextButton(onClick={fbHistoryOpen=true}){Text("FB History / Assist")}
-    TextButton(onClick={meterOpen=true}){Text("Multi Meter Monitor")}
-    Text("RTA Reference / Target Curve")
-    Row { listOf("Off","Flat","Gentle","Bass tilt").forEachIndexed{i,label->TextButton(onClick={targetCurve=i;if(i!=0)reference=null}){Text((if(targetCurve==i)"● " else "")+label,fontSize=11.sp)}} }
-    if(targetCurve!=0){
-     Text("Target at 1 kHz: "+targetLevel.toInt()+" dB (display reference)")
-     Slider(value=targetLevel,onValueChange={targetLevel=it},valueRange=-100f..0f)
-     Text("Illustrative shape · use calibrated measurement for SPL",fontSize=11.sp)
-    }
-    TextButton(onClick={targetCurve=0;reference=levels.toList()}){Text("Capture RTA Reference")}
-    if(reference!=null)TextButton(onClick={reference=null}){Text("Clear RTA Reference")}
+    Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=smartFb,onCheckedChange={smartFb=it});Text("Adaptive FB Detection")}
     Text("Connection: "+status+" / "+if(peq){if(peqLive)"PEQ LIVE" else "PEQ HOLD"}else eqStatus)
     if(mixer){
      val valid=latencySamples.filter{it>=0}
@@ -1102,27 +1090,49 @@ private val bandHz=listOf(20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,6
      Text("OSC RTT: "+(if(latencyMs>=0)"$latencyMs ms" else "—")+" · "+quality)
      if(latencySamples.isNotEmpty())Text("Avg: "+(if(valid.isEmpty())"—" else "${valid.average().roundToInt()} ms")+" / Timeout: ${latencySamples.count{it<0}}/${latencySamples.size}",fontSize=11.sp)
     }
-
-    Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=smartFb,onCheckedChange={smartFb=it});Text("Adaptive FB Detection")}
+      }
+      Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
+       Text("ปรับระดับ",fontWeight=FontWeight.Bold)
+    Text("FB Line Height: "+(fbHeight*100).toInt()+"%")
+    Slider(value=fbHeight,onValueChange={fbHeight=it},valueRange=.1f..1f)
     Text("FB sensitivity: "+fbSensitivity.toInt()+" dB prominence")
     Slider(value=fbSensitivity,onValueChange={fbSensitivity=it},valueRange=2f..12f)
-    Text("Averaging")
-    Row { listOf(0,100,200,500).forEach { ms->TextButton(onClick={averaging=ms}){Text((if(averaging==ms)"● " else "")+if(ms==0)"None" else ms.toString()+" ms",fontSize=11.sp)} } }
-    Row { listOf(1000,1500,2000).forEach { ms->TextButton(onClick={averaging=ms}){Text((if(averaging==ms)"● " else "")+(ms/1000f)+" sec")} } }
+    Text("Range "+floor.toInt()+" dB")
+    Slider(value=floor,onValueChange={floor=it},valueRange=-120f..-30f)
+    if(targetCurve!=0){
+     Text("Target at 1 kHz: "+targetLevel.toInt()+" dB (display reference)")
+     Slider(value=targetLevel,onValueChange={targetLevel=it},valueRange=-100f..0f)
+     Text("Illustrative shape · use calibrated measurement for SPL",fontSize=11.sp)
+    }
+      }
+      Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
+       Text("เลือกค่า",fontWeight=FontWeight.Bold)
+       KaiSettingChoice("Source",listOf("MIC","M32 Follow"),if(mixer)1 else 0){mixer=it==1;if(!mixer&&!micGranted)permission.launch(android.Manifest.permission.RECORD_AUDIO)}
+       KaiSettingChoice("Target Curve",listOf("Off","Flat","Gentle","Bass tilt"),targetCurve){targetCurve=it;if(it!=0)reference=null}
+       val averages=listOf(0,100,200,500,1000,1500,2000)
+       KaiSettingChoice("Averaging",averages.map{if(it==0)"None" else "$it ms"},averages.indexOf(averaging)){averaging=averages[it]}
+       KaiSettingChoice("Graph",RtaMode.entries.map{it.name},mode.ordinal){mode=RtaMode.entries[it];geq=true}
+       KaiSettingChoice("History",listOf("10s","30s","60s"),listOf(10,30,60).indexOf(seconds)){seconds=listOf(10,30,60)[it]}
+       KaiSettingChoice("Bar style",listOf("SMOOTH","PIXEL LED"),if(style==RtaStyle.SMOOTH)0 else 1){style=if(it==0)RtaStyle.SMOOTH else RtaStyle.PIXEL_LED}
+    Row { TextButton(onClick={geq=true}){Text("31 Band GEQ")};TextButton(onClick={rack=if(rack==8)1 else rack+1}){Text("Rack "+rack)};TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A" else "B")} }
+      }
+      Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
+       Text("เครื่องมือ",fontWeight=FontWeight.Bold)
+    TextButton(onClick={fbHistoryOpen=true}){Text("FB History / Assist")}
+    TextButton(onClick={meterOpen=true}){Text("Multi Meter Monitor")}
+    TextButton(onClick={targetCurve=0;reference=levels.toList()}){Text("Capture RTA Reference")}
+    if(reference!=null)TextButton(onClick={reference=null}){Text("Clear RTA Reference")}
     TextButton(onClick={peakReset++}){Text("Reset Peaks")}
-    Text("Style")
-    Row { RtaMode.entries.forEach { m->TextButton(onClick={mode=m;geq=true}){Text((if(mode==m)"● " else "")+m.name,fontSize=10.sp)} } }
     Text(eqStatus)
     if(peq) Row{TextButton(enabled=confirmed&&peqLive,onClick={peqHistoryAction=-1;peqHistoryRequest++}){Text("PEQ Undo")};TextButton(enabled=confirmed&&peqLive,onClick={peqHistoryAction=1;peqHistoryRequest++}){Text("PEQ Redo")}}
     TextButton(onClick={compareOpen=true}){Text("EQ Compare A/B")}
-    Text("GEQ")
     Row{TextButton(enabled=!peq&&confirmed&&online&&geqUndo.isNotEmpty(),onClick={val e=geqUndo.last();if(gains?.getOrNull(e.first)?.let{kotlin.math.abs(it-e.third)<.2f}==true){lastEdit=android.os.SystemClock.elapsedRealtime();gains=gains?.toMutableList()?.apply{set(e.first,e.second)};edits.trySend(e.first to e.second);geqUndo=geqUndo.dropLast(1);geqRedo=geqRedo+e}else{eqStatus="Undo blocked: mixer value changed"}}){Text("Undo")};TextButton(enabled=!peq&&confirmed&&online&&geqRedo.isNotEmpty(),onClick={val e=geqRedo.last();if(gains?.getOrNull(e.first)?.let{kotlin.math.abs(it-e.second)<.2f}==true){lastEdit=android.os.SystemClock.elapsedRealtime();gains=gains?.toMutableList()?.apply{set(e.first,e.third)};edits.trySend(e.first to e.third);geqRedo=geqRedo.dropLast(1);geqUndo=geqUndo+e}else{eqStatus="Redo blocked: mixer value changed"}}){Text("Redo")}}
-    Row { TextButton(onClick={geq=true}){Text("31 Band GEQ")};TextButton(onClick={rack=if(rack==8)1 else rack+1}){Text("Rack "+rack)};TextButton(onClick={bank=1-bank}){Text(if(bank==0)"A" else "B")} }
-    Text("Range "+floor.toInt()+" dB")
-    Slider(value=floor,onValueChange={floor=it},valueRange=-120f..-30f)
-    Row { TextButton(onClick={seconds=when(seconds){10->30;30->60;else->10}}){Text("History "+seconds+"s")};TextButton(onClick={style=if(style==RtaStyle.SMOOTH)RtaStyle.PIXEL_LED else RtaStyle.SMOOTH}){Text(style.name)};TextButton(onClick={historyBuffer.clear();history=emptyList()}){Text("Clear")} }
+       TextButton(onClick={historyBuffer.clear();history=emptyList()}){Text("Clear History")}
+      }
+     }
+    }
    }
-  },confirmButton={TextButton(onClick={settingsOpen=false}){Text("Done")}})
+  }
   if(meterOpen) MultiMeterDialog(activeIp,mixer){meterOpen=false}
   if(fbHistoryOpen) AlertDialog(onDismissRequest={fbHistoryOpen=false},title={Text("FB History / Smart Assist")},text={
    Column(Modifier.verticalScroll(rememberScrollState())){
