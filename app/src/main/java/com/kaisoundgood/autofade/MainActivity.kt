@@ -1289,10 +1289,11 @@ private fun writeGeq(r:Int,b:Int,i:Int,v:Float){DatagramSocket().use{socket->
  RtaMode.SPECTROGRAM->{val stride=max(1,(history.size+79)/80);val rows=history.filterIndexed{i,_->i%stride==0};val rh=h/rows.size.coerceAtLeast(1);rows.forEachIndexed{j,row->row.forEachIndexed{i,db->drawRect(heat(db+offset,floor),Offset(i*dx,j*rh),Size(dx+1,rh+1))}}}
  }
  drawRtaReference(reference,floor,false)
- drawFbMarkers(fbBands,levels,floor,false,fbLabels,fbHeight)
  for(j in 0..6){val y=h*j/6;drawLine(Color.Gray.copy(alpha=.35f),Offset(0f,y),Offset(size.width,y))}
  drawLine(Color(0xFFE0E0E0),Offset(0f,h/2),Offset(size.width,h/2),1.5.dp.toPx())
- gains.forEachIndexed{i,g->val x=(i+.5f)*dx;val y=h*(15f-(if(i==dragBand)dragValue else g))/30f;drawLine(Color(0xFF090A0B),Offset(x,0f),Offset(x,h),3f);drawRect(Brush.verticalGradient(listOf(Color.LightGray,Color.DarkGray,Color.LightGray),startY=y-8.dp.toPx(),endY=y+8.dp.toPx()),Offset(x-dx*.28f,y-8.dp.toPx()),Size(dx*.56f,16.dp.toPx()))}
+ for(i in gains.indices){val x=(i+.5f)*dx;drawLine(Color(0xFF090A0B),Offset(x,0f),Offset(x,h),3f)}
+ drawFbMarkers(fbBands,levels,floor,false,fbLabels,fbHeight)
+ gains.forEachIndexed{i,g->val x=(i+.5f)*dx;val y=h*(15f-(if(i==dragBand)dragValue else g))/30f;drawRect(Brush.verticalGradient(listOf(Color.LightGray,Color.DarkGray,Color.LightGray),startY=y-8.dp.toPx(),endY=y+8.dp.toPx()),Offset(x-dx*.28f,y-8.dp.toPx()),Size(dx*.56f,16.dp.toPx()))}
  if(peakHold!=0 && mode!=RtaMode.SPECTROGRAM){
   val now=android.os.SystemClock.elapsedRealtime()
   levels.forEachIndexed{i,db->
